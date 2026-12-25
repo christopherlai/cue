@@ -1,4 +1,6 @@
 mod cli;
+mod clipboard;
+mod editor;
 mod prompt;
 mod store;
 

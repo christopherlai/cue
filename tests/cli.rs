@@ -104,3 +104,64 @@ fn add_rejects_duplicates_bad_names_and_empty_text() {
     assert!(cue.fails(&["show", "b"]).contains("No such file"));
     assert_eq!(cue.ok(&["show", "a"]), "first\n");
 }
+
+#[test]
+fn edit_changes_only_what_is_given() {
+    let cue = Cue::new();
+    cue.ok(&["add", "a", "text", "-d", "old", "-t", "x"]);
+    cue.ok(&["edit", "a", "-d", "new"]);
+    assert_eq!(cue.ok(&["list"]), "a  new  [x]\n");
+    cue.ok(&["edit", "a", "changed", "-t", ""]);
+    assert_eq!(cue.ok(&["list"]), "a  new\n");
+    assert_eq!(cue.ok(&["show", "a"]), "changed\n");
+    assert!(cue.fails(&["edit", "a"]).contains("nothing to change"));
+}
+
+#[test]
+fn rename_and_rm() {
+    let cue = Cue::new();
+    cue.ok(&["add", "a", "text"]);
+    cue.ok(&["add", "b", "text"]);
+    cue.fails(&["mv", "a", "b"]);
+    cue.ok(&["mv", "a", "c"]);
+    assert!(cue.fails(&["rm", "b"]).contains("nothing was deleted"));
+    assert_eq!(cue.ok(&["list"]), "b\nc\n");
+    cue.ok(&["rm", "--yes", "b", "c"]);
+    assert_eq!(cue.ok(&["list"]), "");
+}
+
+/// Runs `cue copy a` with `script` standing in for both clipboard commands, so
+/// tests leave the real one alone.
+#[cfg(unix)]
+fn copy_with(cue: &Cue, script: &str) -> std::process::ExitStatus {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    for name in ["pbcopy", "wl-copy"] {
+        let path = cue.dir.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    cue.command(&["copy", "a"])
+        .env("PATH", cue.dir.path())
+        .env("WAYLAND_DISPLAY", "test")
+        .status()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_pipes_the_text_to_the_clipboard_command() {
+    let cue = Cue::new();
+    cue.ok(&["add", "a", "héllo\nworld"]);
+    let copied = cue.dir.path().join("copied");
+    assert!(copy_with(&cue, &format!("/bin/cat > '{}'", copied.display())).success());
+    assert_eq!(std::fs::read_to_string(copied).unwrap(), "héllo\nworld");
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_fails_when_the_clipboard_command_does() {
+    let cue = Cue::new();
+    cue.ok(&["add", "a", &"x".repeat(300_000)]);
+    assert!(!copy_with(&cue, "exit 1").success());
+}

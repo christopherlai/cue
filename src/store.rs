@@ -85,8 +85,27 @@ impl Store {
         Ok(())
     }
 
+    /// Replaces the contents of an existing prompt.
+    pub fn update(&self, prompt: &Prompt) -> Result<()> {
+        // Write through a symlink rather than replacing it with a file.
+        let path = fs::canonicalize(self.path(&prompt.name)?)?;
+        write_temp(path.parent().unwrap_or(&self.dir), prompt)?.persist(&path)?;
+        Ok(())
+    }
+
+    pub fn rename(&self, from: &str, to: &str) -> Result<()> {
+        let source = self.path(from)?;
+        fs::rename(&source, self.new_path(to)?)
+            .with_context(|| format!("cannot rename {}", source.display()))
+    }
+
+    pub fn delete(&self, name: &str) -> Result<()> {
+        let path = self.path(name)?;
+        fs::remove_file(&path).with_context(|| format!("cannot delete {}", path.display()))
+    }
+
     /// Where a prompt called `name` would go, or an error if the name is taken.
-    fn new_path(&self, name: &str) -> Result<PathBuf> {
+    pub fn new_path(&self, name: &str) -> Result<PathBuf> {
         let path = self.path(name)?;
         // Not exists(), which is false for a dangling symlink.
         if path.symlink_metadata().is_ok() {
@@ -114,6 +133,25 @@ fn write_temp(dir: &Path, prompt: &Prompt) -> Result<NamedTempFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn update_writes_through_symlinks() {
+        let (dir, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let real = elsewhere.path().join("real.md");
+        fs::write(&real, "old").unwrap();
+        let link = dir.path().join("linked.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        store
+            .update(&Prompt::parse("linked", "new").unwrap())
+            .unwrap();
+        assert!(link.is_symlink());
+        assert!(fs::read_to_string(&real).unwrap().contains("new"));
+    }
 
     #[test]
     fn one_bad_file_does_not_hide_the_rest() {

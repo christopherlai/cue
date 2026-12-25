@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use crate::{prompt::Prompt, store::Store};
+use crate::{clipboard, editor, prompt::Prompt, store::Store};
 
 /// Save, find and reuse your frequently used prompts.
 #[derive(Parser)]
@@ -27,13 +27,30 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Copy a prompt's text to the clipboard
+    #[command(visible_alias = "cp")]
+    Copy { name: String },
+    /// Change a prompt, in your editor unless given what to change
+    Edit(EditArgs),
+    /// Rename a prompt
+    #[command(visible_alias = "mv")]
+    Rename { from: String, to: String },
+    /// Delete prompts
+    #[command(visible_alias = "delete")]
+    Rm {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
 }
 
 #[derive(Args)]
 struct AddArgs {
     /// Lowercase letters, digits, '-' and '_'
     name: String,
-    /// Prompt text, read from stdin when omitted
+    /// Prompt text, or '-' for stdin; when omitted, piped input or your editor
     body: Option<String>,
     /// One line on what the prompt is for
     #[arg(short, long, default_value = "")]
@@ -55,6 +72,19 @@ struct ListArgs {
     json: bool,
 }
 
+#[derive(Args)]
+struct EditArgs {
+    name: String,
+    /// New prompt text, or '-' for stdin
+    body: Option<String>,
+    /// New description
+    #[arg(short, long)]
+    description: Option<String>,
+    /// New tags, replacing the old ones (repeatable; pass "" to clear)
+    #[arg(short, long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+}
+
 impl Cli {
     pub fn run(self) -> Result<()> {
         let store = Store::from_env()?;
@@ -70,27 +100,81 @@ impl Cli {
                 };
                 writeln!(io::stdout(), "{text}")?;
             }
+            Command::Copy { name } => {
+                clipboard::copy(&store.get(&name)?.body)?;
+                println!("Copied {name}");
+            }
+            Command::Edit(args) => edit(&store, args)?,
+            Command::Rename { from, to } => {
+                store.rename(&from, &to)?;
+                println!("Renamed {from} to {to}");
+            }
+            Command::Rm { names, yes } => rm(&store, &names, yes)?,
         }
         Ok(())
     }
 }
 
 fn add(store: &Store, args: AddArgs) -> Result<()> {
-    let body = match args.body {
-        Some(body) => read_body(body)?,
-        None if io::stdin().is_terminal() => {
-            bail!("no prompt text: pass it as an argument or pipe it in")
-        }
-        None => read_body("-".into())?,
-    };
-    let prompt = Prompt {
+    // Checked before the editor opens, so nobody writes a prompt that can't be saved.
+    store.new_path(&args.name)?;
+    let mut prompt = Prompt {
         name: args.name,
         description: args.description,
         tags: non_empty(args.tags),
-        body,
+        body: String::new(),
     };
+    match args.body {
+        Some(body) => prompt.body = read_body(body)?,
+        None if io::stdin().is_terminal() => prompt = editor::edit(&prompt)?,
+        None => prompt.body = read_body("-".into())?,
+    }
     store.create(&prompt)?;
     println!("Added {}", prompt.name);
+    Ok(())
+}
+
+fn edit(store: &Store, args: EditArgs) -> Result<()> {
+    let old = store.get(&args.name)?;
+    let mut new = old.clone();
+    if args.body.is_none() && args.description.is_none() && args.tags.is_empty() {
+        if !io::stdin().is_terminal() {
+            bail!("nothing to change: pass new text, --description or --tag");
+        }
+        new = editor::edit(&old)?;
+    }
+    if let Some(body) = args.body {
+        new.body = read_body(body)?;
+    }
+    if let Some(description) = args.description {
+        new.description = description;
+    }
+    if !args.tags.is_empty() {
+        new.tags = non_empty(args.tags);
+    }
+    if new == old {
+        println!("No changes to {}", old.name);
+        return Ok(());
+    }
+    store.update(&new)?;
+    println!("Updated {}", new.name);
+    Ok(())
+}
+
+fn rm(store: &Store, names: &[String], yes: bool) -> Result<()> {
+    if !yes {
+        eprint!("Delete {}? [y/N] ", names.join(", "));
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            bail!("nothing was deleted");
+        }
+    }
+    for name in names {
+        store.delete(name)?;
+        // Not println!, which panics on a closed pipe and would skip the rest.
+        let _ = writeln!(io::stdout(), "Deleted {name}");
+    }
     Ok(())
 }
 

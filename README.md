@@ -10,9 +10,15 @@ cargo install --path .
 
 ```sh
 cue add review "Review this diff for bugs." -d "Find bugs" -t git
-pbpaste | cue add plan          # text from stdin
+cue add plan                    # write it in $VISUAL or $EDITOR
+pbpaste | cue add notes         # text from stdin
 cue list                        # or: cue list bugs, cue list --tag git
 cue show review                 # prints only the prompt text
+cue copy review                 # to the clipboard
+cue edit review                 # in your editor
+cue edit review -t git -t code  # or change just the given parts
+cue rename review code-review
+cue rm code-review
 ```
 
 `list` and `show` take `--json`.
