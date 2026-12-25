@@ -47,6 +47,22 @@ cue rm code-review
 
 `list` and `show` take `--json`.
 
+## Agent skills
+
+Teach your coding agent to use your prompts in Rex. It can then send a saved
+prompt to another pane, open the picker for you or save a new prompt:
+
+```sh
+cue skill install rex
+```
+
+Install cue itself first, as shown at the top, so that new panes can find it.
+Sending prompts to other panes also needs `jq`.
+
+The skill goes in Claude's skills folder, `~/.claude/skills` unless you set
+`CLAUDE_CONFIG_DIR`. Use `--dir` for an agent that keeps its skills somewhere
+else, and run it again after updating cue.
+
 ## Storage
 
 Each prompt is a Markdown file, `<name>.md`, in `$CUE_DIR`, else

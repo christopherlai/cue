@@ -130,6 +130,15 @@ fn rename_and_rm() {
     assert_eq!(cue.ok(&["list"]), "");
 }
 
+#[test]
+fn installs_the_skill_it_shows() {
+    let cue = Cue::new();
+    let dir = cue.dir.path().join("skills");
+    cue.ok(&["skill", "install", "rex", "--dir", dir.to_str().unwrap()]);
+    let installed = std::fs::read_to_string(dir.join("cue-rex/SKILL.md")).unwrap();
+    assert_eq!(installed, cue.ok(&["skill", "show", "rex"]));
+}
+
 /// Runs `cue copy a` with `script` standing in for both clipboard commands, so
 /// tests leave the real one alone.
 #[cfg(unix)]

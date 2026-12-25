@@ -1,9 +1,12 @@
-use std::io::{self, IsTerminal, Write};
+use std::{
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+};
 
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use crate::{clipboard, editor, prompt::Prompt, store::Store, tui};
+use crate::{clipboard, editor, prompt::Prompt, skill::Skill, store::Store, tui};
 
 /// Save, find and reuse your frequently used prompts.
 ///
@@ -50,6 +53,22 @@ enum Command {
         /// Do not ask for confirmation
         #[arg(short, long)]
         yes: bool,
+    },
+    /// Teach agents to use your prompts in a terminal such as Rex
+    #[command(subcommand)]
+    Skill(SkillCommand),
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    /// Print a skill
+    Show { terminal: Skill },
+    /// Install a skill, or update it after updating cue
+    Install {
+        terminal: Skill,
+        /// Skills folder of your agent [default: ~/.claude/skills]
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 
@@ -127,6 +146,12 @@ impl Cli {
                 println!("Renamed {from} to {to}");
             }
             Command::Rm { names, yes } => rm(&store, &names, yes)?,
+            Command::Skill(SkillCommand::Show { terminal }) => {
+                write!(io::stdout(), "{}", terminal.guide())?;
+            }
+            Command::Skill(SkillCommand::Install { terminal, dir }) => {
+                println!("Installed {}", terminal.install(dir)?.display());
+            }
         }
         Ok(())
     }

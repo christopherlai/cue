@@ -2,6 +2,7 @@ mod cli;
 mod clipboard;
 mod editor;
 mod prompt;
+mod skill;
 mod store;
 mod tui;
 
