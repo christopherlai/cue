@@ -11,7 +11,17 @@ cargo install --path .
 Run `cue` to browse your prompts. Type to search, use the arrow keys to move,
 and press Enter to copy.
 
-`cue pick` opens the same screen but prints the prompt you choose, so you can
+| Key | What it does |
+|---|---|
+| Ctrl+N | Add a prompt in your editor |
+| Ctrl+E | Edit the selected prompt in your editor |
+| Ctrl+R | Rename it |
+| Ctrl+D | Delete it, after asking |
+| Ctrl+U | Clear the search |
+| Page Up / Page Down | Scroll the preview |
+| Esc | Cancel or quit |
+
+`cue pick` opens the same screen, without the keys that change prompts, and prints the prompt you choose, so you can
 use it inside other commands:
 
 ```sh

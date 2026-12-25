@@ -165,3 +165,89 @@ fn copy_fails_when_the_clipboard_command_does() {
     cue.ok(&["add", "a", &"x".repeat(300_000)]);
     assert!(!copy_with(&cue, "exit 1").success());
 }
+
+/// Drives the browser in a terminal that, unlike most, never answers questions
+/// such as where the cursor is.
+#[cfg(unix)]
+#[test]
+fn writing_in_the_browser_never_loses_work() {
+    use rustix::{pty, termios};
+    use std::{
+        fs::{self, File},
+        io::Read,
+        sync::mpsc,
+        time::Duration,
+    };
+
+    let cue = Cue::new();
+    let dir = cue.dir.path();
+    let prompt = dir.join("prompts/new.md");
+    // Adds a line, and once `theirs` exists also changes the prompt behind cue's back.
+    let editor = format!(
+        "echo mine >> \"$1\"; cp '{}' '{}' 2>/dev/null; true",
+        dir.join("theirs").display(),
+        prompt.display()
+    );
+    fs::write(dir.join("editor"), editor).unwrap();
+
+    let control = pty::openpt(pty::OpenptFlags::RDWR | pty::OpenptFlags::NOCTTY).unwrap();
+    pty::grantpt(&control).unwrap();
+    pty::unlockpt(&control).unwrap();
+    let name = pty::ptsname(&control, vec![])
+        .unwrap()
+        .into_string()
+        .unwrap();
+    let terminal = File::options().read(true).write(true).open(name).unwrap();
+    let size = termios::Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    termios::tcsetwinsize(&terminal, size).unwrap();
+    let mut browser = cue
+        .command(&[])
+        .env("EDITOR", format!("sh '{}'", dir.join("editor").display()))
+        .env_remove("VISUAL")
+        .env("TMPDIR", dir)
+        .stdin(terminal.try_clone().unwrap())
+        .stdout(terminal.try_clone().unwrap())
+        .stderr(terminal)
+        .spawn()
+        .unwrap();
+
+    let mut keys = File::from(control);
+    let mut screen = keys.try_clone().unwrap();
+    let (sender, output) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 4096];
+        while let Ok(length @ 1..) = screen.read(&mut buffer) {
+            let _ = sender.send(String::from_utf8_lossy(&buffer[..length]).into_owned());
+        }
+    });
+    let mut press = |text: &str, expected: &str| {
+        keys.write_all(text.as_bytes()).unwrap();
+        let mut seen = String::new();
+        while !seen.contains(expected) {
+            match output.recv_timeout(Duration::from_secs(10)) {
+                Ok(text) => seen.push_str(&text),
+                Err(_) => panic!("no {expected:?} in {seen:?}"),
+            }
+        }
+    };
+    press("", "0/0");
+    press("\x0e", "Name");
+    press("new\r", "1/1");
+    press("\x05", "Updated");
+    assert_eq!(cue.ok(&["show", "new"]), "mine\nmine\n");
+    fs::write(dir.join("theirs"), "theirs").unwrap();
+    press("\x05", "elsewhere");
+    press("\x1b", "");
+    assert!(browser.wait().unwrap().success());
+    assert_eq!(cue.ok(&["show", "new"]), "theirs\n");
+    let kept = fs::read_dir(dir).unwrap().any(|file| {
+        fs::read_to_string(file.unwrap().path())
+            .is_ok_and(|text| text.ends_with("mine\nmine\nmine\n"))
+    });
+    assert!(kept);
+}

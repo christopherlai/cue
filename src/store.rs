@@ -123,7 +123,7 @@ impl Store {
 /// Writes next to the destination so the final rename is atomic.
 fn write_temp(dir: &Path, prompt: &Prompt) -> Result<NamedTempFile> {
     if prompt.body.trim().is_empty() {
-        bail!("the prompt text is empty; nothing was saved");
+        bail!("the prompt text is empty");
     }
     let mut file = NamedTempFile::new_in(dir)?;
     file.write_all(prompt.to_document()?.as_bytes())?;

@@ -133,48 +133,50 @@ impl Cli {
 }
 
 fn add(store: &Store, args: AddArgs) -> Result<()> {
-    // Checked before the editor opens, so nobody writes a prompt that can't be saved.
-    store.new_path(&args.name)?;
     let mut prompt = Prompt {
         name: args.name,
         description: args.description,
         tags: non_empty(args.tags),
         body: String::new(),
     };
-    match args.body {
-        Some(body) => prompt.body = read_body(body)?,
-        None if io::stdin().is_terminal() => prompt = editor::edit(&prompt)?,
-        None => prompt.body = read_body("-".into())?,
+    if args.body.is_none() && io::stdin().is_terminal() {
+        editor::add(store, &prompt)?;
+    } else {
+        prompt.body = read_body(args.body.unwrap_or("-".into()))?;
+        store.create(&prompt)?;
     }
-    store.create(&prompt)?;
     println!("Added {}", prompt.name);
     Ok(())
 }
 
 fn edit(store: &Store, args: EditArgs) -> Result<()> {
     let old = store.get(&args.name)?;
-    let mut new = old.clone();
-    if args.body.is_none() && args.description.is_none() && args.tags.is_empty() {
+    let changed = if args.body.is_none() && args.description.is_none() && args.tags.is_empty() {
         if !io::stdin().is_terminal() {
             bail!("nothing to change: pass new text, --description or --tag");
         }
-        new = editor::edit(&old)?;
-    }
-    if let Some(body) = args.body {
-        new.body = read_body(body)?;
-    }
-    if let Some(description) = args.description {
-        new.description = description;
-    }
-    if !args.tags.is_empty() {
-        new.tags = non_empty(args.tags);
-    }
-    if new == old {
+        editor::change(store, &old)?
+    } else {
+        let mut new = old.clone();
+        if let Some(body) = args.body {
+            new.body = read_body(body)?;
+        }
+        if let Some(description) = args.description {
+            new.description = description;
+        }
+        if !args.tags.is_empty() {
+            new.tags = non_empty(args.tags);
+        }
+        if new != old {
+            store.update(&new)?;
+        }
+        new != old
+    };
+    if changed {
+        println!("Updated {}", old.name);
+    } else {
         println!("No changes to {}", old.name);
-        return Ok(());
     }
-    store.update(&new)?;
-    println!("Updated {}", new.name);
     Ok(())
 }
 
