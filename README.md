@@ -6,7 +6,21 @@ Save, find and reuse your frequently used prompts from the terminal.
 cargo install --path .
 ```
 
-## Usage
+## Browse
+
+Run `cue` to browse your prompts. Type to search, use the arrow keys to move,
+and press Enter to copy.
+
+`cue pick` opens the same screen but prints the prompt you choose, so you can
+use it inside other commands:
+
+```sh
+prompt=$(cue pick) && claude "$prompt"
+```
+
+The `&&` means claude only starts if you picked something, not if you cancelled.
+
+## Commands
 
 ```sh
 cue add review "Review this diff for bugs." -d "Find bugs" -t git

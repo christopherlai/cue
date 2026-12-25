@@ -3,14 +3,16 @@ use std::io::{self, IsTerminal, Write};
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use crate::{clipboard, editor, prompt::Prompt, store::Store};
+use crate::{clipboard, editor, prompt::Prompt, store::Store, tui};
 
 /// Save, find and reuse your frequently used prompts.
+///
+/// Run without a command to browse them.
 #[derive(Parser)]
 #[command(version)]
 pub struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -26,6 +28,11 @@ enum Command {
         /// Print JSON, including the description and tags
         #[arg(long)]
         json: bool,
+    },
+    /// Choose a prompt on screen and print its text
+    Pick {
+        /// Words to start searching for
+        query: Vec<String>,
     },
     /// Copy a prompt's text to the clipboard
     #[command(visible_alias = "cp")]
@@ -88,7 +95,11 @@ struct EditArgs {
 impl Cli {
     pub fn run(self) -> Result<()> {
         let store = Store::from_env()?;
-        match self.command {
+        let Some(command) = self.command else {
+            tui::browse(&store, String::new(), false)?;
+            return Ok(());
+        };
+        match command {
             Command::Add(args) => add(&store, args)?,
             Command::List(args) => list(&store, args)?,
             Command::Show { name, json } => {
@@ -99,6 +110,12 @@ impl Cli {
                     prompt.body
                 };
                 writeln!(io::stdout(), "{text}")?;
+            }
+            Command::Pick { query } => {
+                let Some(prompt) = tui::browse(&store, query.join(" "), true)? else {
+                    bail!("nothing was picked");
+                };
+                writeln!(io::stdout(), "{}", prompt.body)?;
             }
             Command::Copy { name } => {
                 clipboard::copy(&store.get(&name)?.body)?;

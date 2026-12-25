@@ -3,6 +3,7 @@ mod clipboard;
 mod editor;
 mod prompt;
 mod store;
+mod tui;
 
 use std::{
     io::{self, ErrorKind},
