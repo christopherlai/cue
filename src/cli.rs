@@ -6,7 +6,14 @@ use std::{
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use crate::{clipboard, editor, prompt::Prompt, rex, store::Store, tui};
+use crate::{
+    clipboard,
+    form::{self, Form},
+    prompt::Prompt,
+    rex,
+    store::Store,
+    tui,
+};
 
 /// Save, find and reuse your frequently used prompts.
 ///
@@ -40,7 +47,7 @@ enum Command {
     /// Copy a prompt's text to the clipboard
     #[command(visible_alias = "cp")]
     Copy { name: String },
-    /// Change a prompt, in your editor unless given what to change
+    /// Change a prompt, in a form unless given what to change
     Edit(EditArgs),
     /// Rename a prompt
     #[command(visible_alias = "mv")]
@@ -73,7 +80,7 @@ enum RexCommand {
 struct AddArgs {
     /// Lowercase letters, digits, '-' and '_'
     name: String,
-    /// Prompt text, or '-' for stdin; when omitted, piped input or your editor
+    /// Prompt text, or '-' for stdin; when omitted, piped input or a form
     body: Option<String>,
     /// One line on what the prompt is for
     #[arg(short, long, default_value = "")]
@@ -112,7 +119,7 @@ impl Cli {
     pub fn run(self) -> Result<()> {
         let store = Store::from_env()?;
         let Some(command) = self.command else {
-            tui::browse(&store, String::new(), false)?;
+            tui::with_screen(|screen| tui::browse(screen, &store, String::new(), false))?;
             return Ok(());
         };
         match command {
@@ -128,7 +135,9 @@ impl Cli {
                 writeln!(io::stdout(), "{text}")?;
             }
             Command::Select { query } => {
-                let Some(prompt) = tui::browse(&store, query.join(" "), true)? else {
+                let query = query.join(" ");
+                let chosen = tui::with_screen(|screen| tui::browse(screen, &store, query, true))?;
+                let Some(prompt) = chosen else {
                     bail!("nothing was selected");
                 };
                 writeln!(io::stdout(), "{}", prompt.body)?;
@@ -145,7 +154,7 @@ impl Cli {
             Command::Rm { names, yes } => rm(&store, &names, yes)?,
             Command::Rex(RexCommand::Install { skills_dir }) => {
                 println!("Installed {}", rex::install_skill(skills_dir)?.display());
-                println!("Installed {}", rex::install_palette(store.dir())?.display());
+                println!("Installed {}", rex::install_palette(&store.dir)?.display());
                 println!("Next, to add cue to the command palette:");
                 println!("  1. Add require(\"cue\") to init.lua in the same folder");
                 println!("  2. Run: rex config reload");
@@ -163,43 +172,47 @@ fn add(store: &Store, args: AddArgs) -> Result<()> {
         body: String::new(),
     };
     if args.body.is_none() && io::stdin().is_terminal() {
-        editor::add(store, &prompt)?;
-    } else {
-        prompt.body = read_body(args.body.unwrap_or("-".into()))?;
-        store.create(&prompt)?;
+        return show_form(store, Form::add(prompt));
     }
+    prompt.body = read_body(args.body.unwrap_or("-".into()))?;
+    store.create(&prompt)?;
     println!("Added {}", prompt.name);
     Ok(())
 }
 
 fn edit(store: &Store, args: EditArgs) -> Result<()> {
     let old = store.get(&args.name)?;
-    let changed = if args.body.is_none() && args.description.is_none() && args.tags.is_empty() {
+    if args.body.is_none() && args.description.is_none() && args.tags.is_empty() {
         if !io::stdin().is_terminal() {
             bail!("nothing to change: pass new text, --description or --tag");
         }
-        editor::change(store, &old)?
-    } else {
-        let mut new = old.clone();
-        if let Some(body) = args.body {
-            new.body = read_body(body)?;
-        }
-        if let Some(description) = args.description {
-            new.description = description;
-        }
-        if !args.tags.is_empty() {
-            new.tags = non_empty(args.tags);
-        }
-        if new != old {
-            store.update(&new)?;
-        }
-        new != old
-    };
-    if changed {
+        return show_form(store, Form::edit(old));
+    }
+    let mut new = old.clone();
+    if let Some(body) = args.body {
+        new.body = read_body(body)?;
+    }
+    if let Some(description) = args.description {
+        new.description = description;
+    }
+    if !args.tags.is_empty() {
+        new.tags = non_empty(args.tags);
+    }
+    if new != old {
+        store.update(&new)?;
         println!("Updated {}", old.name);
     } else {
         println!("No changes to {}", old.name);
     }
+    Ok(())
+}
+
+fn show_form(store: &Store, form: Form) -> Result<()> {
+    let saved = tui::with_screen(|screen| form::run(screen, store, form))?;
+    let Some((_, message)) = saved else {
+        bail!("closed without saving");
+    };
+    println!("{message}");
     Ok(())
 }
 
@@ -249,7 +262,7 @@ fn list(store: &Store, args: ListArgs) -> Result<()> {
         return Ok(());
     }
     if prompts.is_empty() {
-        eprintln!("No matching prompts in {}", store.dir().display());
+        eprintln!("No matching prompts in {}", store.dir.display());
     }
     let width = prompts.iter().map(|p| p.name.len()).max().unwrap_or(0);
     for prompt in &prompts {

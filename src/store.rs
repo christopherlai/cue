@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 use crate::prompt::{Prompt, validate_name};
 
 pub struct Store {
-    dir: PathBuf,
+    pub dir: PathBuf,
 }
 
 /// A file that cannot be read as a prompt is reported here instead of hiding
@@ -37,10 +37,6 @@ impl Store {
             Path::new(&home).join(".local/share/cue")
         };
         Ok(Self { dir })
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     /// All prompts, sorted by name.

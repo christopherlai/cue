@@ -1,6 +1,7 @@
 mod cli;
 mod clipboard;
 mod editor;
+mod form;
 mod prompt;
 mod rex;
 mod store;

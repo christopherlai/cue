@@ -13,13 +13,22 @@ and press Enter to copy.
 
 | Key | What it does |
 |---|---|
-| Ctrl+N | Add a prompt in your editor |
-| Ctrl+E | Edit the selected prompt in your editor |
-| Ctrl+R | Rename it |
+| Ctrl+N | Add a prompt |
+| Ctrl+E | Edit or rename the selected prompt |
 | Ctrl+D | Delete it, after asking |
 | Ctrl+U | Clear the search |
 | Page Up / Page Down | Scroll the preview |
 | Esc | Cancel or quit |
+
+Adding and editing open a form for the name, description, tags and text. Put
+commas between tags.
+
+| Key | What it does |
+|---|---|
+| Tab / Shift+Tab | Go to the next or previous field |
+| Ctrl+S | Save |
+| Ctrl+O | Open the text in `$VISUAL`, `$EDITOR` or vi, then return to the form |
+| Esc | Cancel, after asking if you changed something |
 
 `cue select` opens the same screen, without the keys that change prompts, and
 prints the prompt you choose. You can use it inside other commands:
@@ -34,12 +43,12 @@ The `&&` means claude only starts if you selected something, not if you cancelle
 
 ```sh
 cue add review "Review this diff for bugs." -d "Find bugs" -t git
-cue add plan                    # write it in $VISUAL or $EDITOR
+cue add plan                    # write it in the form
 pbpaste | cue add notes         # text from stdin
 cue list                        # or: cue list bugs, cue list --tag git
 cue show review                 # prints only the prompt text
 cue copy review                 # to the clipboard
-cue edit review                 # in your editor
+cue edit review                 # in the form
 cue edit review -t git -t code  # or change just the given parts
 cue rename review code-review
 cue rm code-review

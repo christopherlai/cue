@@ -192,7 +192,7 @@ fn copy_fails_when_the_clipboard_command_does() {
 /// such as where the cursor is.
 #[cfg(unix)]
 #[test]
-fn writing_in_the_browser_never_loses_work() {
+fn writing_in_the_form_never_loses_work() {
     use rustix::{pty, termios};
     use std::{
         fs::{self, File},
@@ -204,13 +204,7 @@ fn writing_in_the_browser_never_loses_work() {
     let cue = Cue::new();
     let dir = cue.dir.path();
     let prompt = dir.join("prompts/new.md");
-    // Adds a line, and once `theirs` exists also changes the prompt behind cue's back.
-    let editor = format!(
-        "echo mine >> \"$1\"; cp '{}' '{}' 2>/dev/null; true",
-        dir.join("theirs").display(),
-        prompt.display()
-    );
-    fs::write(dir.join("editor"), editor).unwrap();
+    fs::write(dir.join("editor"), "echo three >> \"$1\"").unwrap();
 
     let control = pty::openpt(pty::OpenptFlags::RDWR | pty::OpenptFlags::NOCTTY).unwrap();
     pty::grantpt(&control).unwrap();
@@ -231,7 +225,6 @@ fn writing_in_the_browser_never_loses_work() {
         .command(&[])
         .env("EDITOR", format!("sh '{}'", dir.join("editor").display()))
         .env_remove("VISUAL")
-        .env("TMPDIR", dir)
         .stdin(terminal.try_clone().unwrap())
         .stdout(terminal.try_clone().unwrap())
         .stderr(terminal)
@@ -258,18 +251,23 @@ fn writing_in_the_browser_never_loses_work() {
         }
     };
     press("", "0/0");
-    press("\x0e", "Name");
-    press("new\r", "1/1");
-    press("\x05", "Updated");
-    assert_eq!(cue.ok(&["show", "new"]), "mine\nmine\n");
-    fs::write(dir.join("theirs"), "theirs").unwrap();
-    press("\x05", "elsewhere");
+    press("\x0e", "New prompt");
+    press("new\t\tgit, code\tone\rtwo\x0f", "three");
+    press("\x13", "Added new");
+    assert_eq!(cue.ok(&["show", "new"]), "one\ntwo\nthree\n");
+    assert_eq!(cue.ok(&["list"]), "new    [git, code]\n");
+
+    press("\x05", "Edit new");
+    press("zero\r\x13", "Updated new");
+    assert_eq!(cue.ok(&["show", "new"]), "zero\none\ntwo\nthree\n");
+
+    press("\x05", "Edit new");
+    fs::write(prompt, "theirs").unwrap();
+    press("mine\r\x13", "elsewhere");
+    // Back to the name, where the cursor is at the end.
+    press("\x1b[Z\x1b[Z\x1b[Z2\x13", "Added new2");
     press("\x1b", "");
     assert!(browser.wait().unwrap().success());
     assert_eq!(cue.ok(&["show", "new"]), "theirs\n");
-    let kept = fs::read_dir(dir).unwrap().any(|file| {
-        fs::read_to_string(file.unwrap().path())
-            .is_ok_and(|text| text.ends_with("mine\nmine\nmine\n"))
-    });
-    assert!(kept);
+    assert_eq!(cue.ok(&["show", "new2"]), "mine\nzero\none\ntwo\nthree\n");
 }

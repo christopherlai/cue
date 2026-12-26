@@ -22,24 +22,23 @@ use ratatui::{
 };
 
 use crate::{
-    clipboard, editor,
+    clipboard,
+    form::{self, Form},
     prompt::Prompt,
     store::{Listing, Store},
 };
 
 /// Runs until the user leaves. Enter returns the prompt when `selecting` and
 /// copies it otherwise.
-pub fn browse(store: &Store, query: String, selecting: bool) -> Result<Option<Prompt>> {
-    // Not stdout, which `$(cue select)` captures.
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        bail!("browsing prompts needs a terminal for stdin and stderr");
-    }
+pub fn browse(
+    screen: &mut Screen,
+    store: &Store,
+    query: String,
+    selecting: bool,
+) -> Result<Option<Prompt>> {
     let mut browser = Browser::new(store.list()?, query, selecting);
-    let _restore = RestoreTerminal;
-    enter_screen()?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
     loop {
-        terminal.draw(|frame| browser.draw(frame))?;
+        screen.draw(|frame| browser.draw(frame))?;
         let Some(action) = browser.handle(event::read()?) else {
             continue;
         };
@@ -53,27 +52,23 @@ pub fn browse(store: &Store, query: String, selecting: bool) -> Result<Option<Pr
                 Ok(prompt) => clipboard::copy(&prompt.body).map(|()| format!("Copied {name}")),
                 Err(error) => Err(error),
             },
-            Action::Add(name) => with_editor(&mut terminal, || {
-                editor::add(store, &Prompt::parse(&name, "")?)
-            })
-            .map(|()| {
-                browser.query.clear();
-                select = Some(name.clone());
-                format!("Added {name}")
-            }),
-            Action::Edit(name) => {
-                with_editor(&mut terminal, || editor::change(store, &store.get(&name)?)).map(
-                    |changed| match changed {
-                        true => format!("Updated {name}"),
-                        false => format!("No changes to {name}"),
-                    },
-                )
+            Action::Write(name) => {
+                let form = match &name {
+                    Some(name) => store.get(name).map(Form::edit),
+                    None => Prompt::parse("", "").map(Form::add),
+                };
+                form.and_then(|form| form::run(screen, store, form))
+                    .map(|saved| {
+                        let Some((prompt, message)) = saved else {
+                            return String::new();
+                        };
+                        if name.as_ref() != Some(&prompt.name) || !prompt.matches(&browser.query) {
+                            browser.query.clear();
+                        }
+                        select = Some(prompt.name);
+                        message
+                    })
             }
-            Action::Rename(from, to) => store.rename(&from, &to).map(|()| {
-                browser.query.clear();
-                select = Some(to.clone());
-                format!("Renamed {from} to {to}")
-            }),
             Action::Delete(name) => store.delete(&name).map(|()| format!("Deleted {name}")),
         };
         browser.status = result.unwrap_or_else(|error| format!("{error:#}"));
@@ -82,17 +77,29 @@ pub fn browse(store: &Store, query: String, selecting: bool) -> Result<Option<Pr
     }
 }
 
-/// Gives the terminal to the editor and takes it back afterwards.
-fn with_editor<T>(terminal: &mut Screen, edit: impl FnOnce() -> Result<T>) -> Result<T> {
+/// Runs `show` on a full screen.
+pub fn with_screen<T>(show: impl FnOnce(&mut Screen) -> Result<T>) -> Result<T> {
+    // Not stdout, which `$(cue select)` captures.
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        bail!("this needs a terminal for stdin and stderr");
+    }
+    let _restore = RestoreTerminal;
+    enter_screen()?;
+    show(&mut Terminal::new(CrosstermBackend::new(io::stderr()))?)
+}
+
+/// Gives the terminal to another program and takes it back afterwards.
+pub fn suspend<T>(screen: &mut Screen, program: impl FnOnce() -> Result<T>) -> Result<T> {
+    screen.show_cursor()?;
     drop(RestoreTerminal);
-    let result = edit();
+    let result = program();
     enter_screen()?;
     // Not clear(), which fails if the terminal is slow to report its cursor.
-    *terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
+    *screen = Terminal::new(CrosstermBackend::new(io::stderr()))?;
     result
 }
 
-type Screen = Terminal<CrosstermBackend<Stderr>>;
+pub type Screen = Terminal<CrosstermBackend<Stderr>>;
 
 fn enter_screen() -> io::Result<()> {
     enable_raw_mode()?;
@@ -125,23 +132,16 @@ enum Action {
     Quit,
     Refresh,
     Choose(String),
-    Add(String),
-    Edit(String),
-    Rename(String, String),
-    Delete(String),
-}
-
-/// A question on the bottom line that takes typed text until Enter or Esc.
-enum Question {
-    Add,
-    Rename(String),
+    /// Opens the form, for a new prompt if there is no name.
+    Write(Option<String>),
     Delete(String),
 }
 
 struct Browser {
     prompts: Vec<Prompt>,
     query: String,
-    question: Option<(Question, String)>,
+    /// The prompt to delete and the answer typed so far.
+    deleting: Option<(String, String)>,
     selecting: bool,
     list: ListState,
     scroll: u16,
@@ -157,7 +157,7 @@ impl Browser {
         Self {
             prompts: listing.prompts,
             query,
-            question: None,
+            deleting: None,
             selecting,
             list: ListState::default().with_selected(Some(0)),
             scroll: 0,
@@ -198,30 +198,25 @@ impl Browser {
         };
         self.status.clear();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let idle = self.question.is_none();
+        let idle = self.deleting.is_none();
         let manage = ctrl && idle && !self.selecting;
         let selected = self.selected().map(|prompt| prompt.name.clone());
         match key.code {
             KeyCode::Char('c') if ctrl => return Some(Action::Quit),
             KeyCode::Esc if idle => return Some(Action::Quit),
-            KeyCode::Esc => self.question = None,
+            KeyCode::Esc => self.deleting = None,
             KeyCode::Enter => {
-                return match self.question.take() {
+                return match self.deleting.take() {
                     None => selected.map(Action::Choose),
-                    Some((Question::Add, name)) => Some(Action::Add(name)),
-                    Some((Question::Rename(from), to)) => Some(Action::Rename(from, to)),
-                    Some((Question::Delete(name), answer)) => {
+                    Some((name, answer)) => {
                         matches!(answer.as_str(), "y" | "Y" | "yes").then_some(Action::Delete(name))
                     }
                 };
             }
-            KeyCode::Char('n') if manage => self.question = Some((Question::Add, String::new())),
-            KeyCode::Char('e') if manage => return selected.map(Action::Edit),
-            KeyCode::Char('r') if manage => {
-                self.question = selected.map(|name| (Question::Rename(name.clone()), name));
-            }
+            KeyCode::Char('n') if manage => return Some(Action::Write(None)),
+            KeyCode::Char('e') if manage => return selected.map(|name| Action::Write(Some(name))),
             KeyCode::Char('d') if manage => {
-                self.question = selected.map(|name| (Question::Delete(name), String::new()));
+                self.deleting = selected.map(|name| (name, String::new()));
             }
             KeyCode::Up if idle => {
                 self.list.select_previous();
@@ -245,7 +240,7 @@ impl Browser {
 
     /// Changes the answer to an open question, or else the search.
     fn edit_text(&mut self, change: impl FnOnce(&mut String)) {
-        if let Some((_, answer)) = &mut self.question {
+        if let Some((_, answer)) = &mut self.deleting {
             change(answer);
         } else {
             change(&mut self.query);
@@ -255,23 +250,19 @@ impl Browser {
     }
 
     fn draw(&mut self, frame: &mut Frame) {
-        let bottom = match &self.question {
-            Some((question, answer)) => {
-                let label = match question {
-                    Question::Add => "Name of the new prompt: ".to_owned(),
-                    Question::Rename(from) => format!("Rename {from} to: "),
-                    Question::Delete(name) => format!("Delete {name}? Type y and press Enter: "),
-                };
+        let bottom = match &self.deleting {
+            Some((name, answer)) => {
+                let label = format!("Delete {name}? Type y and press Enter: ");
                 Line::from(vec![label.bold(), answer.as_str().into()]).into()
             }
             None if !self.status.is_empty() => Text::from(self.status.as_str()).yellow(),
             None if self.selecting => {
                 Text::from("Enter select  Up/Down move  PgUp/PgDn scroll  Esc quit").dim()
             }
-            None => Text::from("Enter copy  ^N new  ^E edit  ^R rename  ^D delete  Esc quit").dim(),
+            None => Text::from("Enter copy  ^N new  ^E edit  ^D delete  Esc quit").dim(),
         };
-        let asking = self.question.as_ref().map(|_| bottom.width() as u16);
-        // Wrapped, because an error can hold the path to an unsaved edit.
+        let asking = self.deleting.as_ref().map(|_| bottom.width() as u16);
+        // Wrapped, because errors can be long.
         let bottom = Paragraph::new(bottom).wrap(Wrap { trim: false });
         let [search, main, footer] = Layout::vertical([
             Constraint::Length(1),
@@ -405,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_and_renaming_ask_first() {
+    fn deleting_asks_first() {
         let mut browser = browser();
         browser.selecting = false;
         for (answer, expected) in [('n', None), ('y', Some(Action::Delete("a".into())))] {
@@ -413,17 +404,14 @@ mod tests {
             let (action, _) = press(&mut browser, &[KeyCode::Char(answer), KeyCode::Enter]);
             assert_eq!(action, expected);
         }
-        ctrl(&mut browser, 'r');
-        let (action, _) = press(&mut browser, &[KeyCode::Char('2'), KeyCode::Enter]);
-        assert_eq!(action, Some(Action::Rename("a".into(), "a2".into())));
     }
 
     #[test]
     fn selecting_changes_nothing() {
         let mut browser = browser();
-        for key in ['n', 'e', 'r', 'd'] {
+        for key in ['n', 'e', 'd'] {
             assert_eq!(ctrl(&mut browser, key), None);
-            assert!(browser.question.is_none());
+            assert!(browser.deleting.is_none());
         }
     }
 }

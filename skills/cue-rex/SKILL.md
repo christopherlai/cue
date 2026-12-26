@@ -87,6 +87,6 @@ PROMPT
 - Names use lowercase letters, digits, `-` and `_`.
 - `cue add` never replaces a prompt. To change one, use `cue edit NAME` with new
   text, `-d` or `-t`. Tags given with `-t` replace the old ones.
-- Always pass text or flags to `cue edit`. On its own it opens an editor.
+- Always pass text or flags to `cue edit`. On its own it opens a form.
 - Only change or delete a prompt when the user asks. Deleting takes
   `cue rm --yes NAME` and can't be undone.
