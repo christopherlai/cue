@@ -346,23 +346,33 @@ impl Browser {
             names.x = 0;
             names.width += page.x;
             let width = usize::from(names.width).saturating_sub(2);
+            let height = if gap == 1 && wide { 3 } else { 2 }.min(names.height.into());
+            let query = self.query.to_lowercase();
             let items = found.iter().enumerate().map(|(index, prompt)| {
+                // Too far from the selection to be on the screen.
+                if index.abs_diff(selected) > names.height.into() {
+                    return ListItem::new(vec![Line::default(); height]);
+                }
                 let mut bar = Span::raw("  ");
-                let mut name = cut(&prompt.name, width).bold();
+                let mut name_style = Style::new().bold();
                 if index == selected {
                     bar = "▌ ".fg(style::ACCENT);
-                    name = name.fg(style::ACCENT);
+                    name_style = name_style.fg(style::ACCENT);
                 }
+                let name = highlight(&prompt.name, width, &query, name_style);
                 let room = width - name.width();
-                let tags = cut(&hashtags(prompt), room.saturating_sub(2));
-                let space = " ".repeat(room - Span::raw(&tags).width());
-                let description = cut(&prompt.description.replace('\n', " "), width);
-                let mut lines = vec![
-                    Line::from(vec![bar.clone(), name, space.into(), tags.dim()]),
-                    Line::from(vec![bar, description.dim()]),
-                    Line::default(),
-                ];
-                lines.truncate(if gap == 1 && wide { 3 } else { 2 }.min(names.height.into()));
+                let tags = highlight(&hashtags(prompt), room.saturating_sub(2), &query, line);
+                let space = " ".repeat(room - tags.width());
+                let mut first = Line::from(bar.clone());
+                first.extend(name);
+                first.push_span(space);
+                first.extend(tags);
+                let mut second = Line::from(bar);
+                second.extend(highlight(&prompt.description, width, &query, line));
+                // An invisible character at the end needs a space after it.
+                second.push_span(" ");
+                let mut lines = vec![first, second, Line::default()];
+                lines.truncate(height);
                 ListItem::new(lines)
             });
             frame.render_stateful_widget(List::new(items), names, &mut self.list);
@@ -378,7 +388,7 @@ impl Browser {
             lines.push(Line::default());
             // Ratatui drops tab characters.
             let body = prompt.body.replace('\t', "    ");
-            lines.extend(body.lines().map(Line::from));
+            lines.extend(markdown(&body));
 
             let block = if wide {
                 Block::new()
@@ -451,27 +461,88 @@ fn hashtags(prompt: &Prompt) -> String {
     tags.join(" ")
 }
 
-/// Shortens text that is wider than `width`, ending it with `…`.
-fn cut(text: &str, width: usize) -> String {
-    if Span::raw(text).width() <= width {
-        return text.to_owned();
-    }
-    let mut cut = String::new();
-    for letter in text.chars() {
-        if Span::raw(format!("{cut}{letter}…")).width() > width {
+/// Shortens text that is wider than `width`, ending it with `…`, and marks
+/// where a word of `query` matches. The query must be in lower case.
+fn highlight(text: &str, width: usize, query: &str, style: Style) -> Line<'static> {
+    // Ratatui drops control characters, which would shift the marks.
+    let text = Span::raw(text.replace(char::is_control, " "));
+    // Positions are counted here, as some letters change length in lower case.
+    let lower = text.content.to_lowercase();
+    let (mut at, mut end) = (0, 0);
+    let mut line = Line::default();
+    // Whole graphemes, as an accent or emoji must not be split.
+    for letter in text.styled_graphemes(style) {
+        for word in query.split_whitespace() {
+            if lower[at..].starts_with(word) {
+                end = end.max(at + word.len());
+            }
+        }
+        // Ratatui draws these marks one column wide, but counts them as none.
+        let extra = " ".repeat(letter.symbol.matches(['ﾞ', 'ﾟ']).count());
+        let mut span = Span::styled(letter.symbol.to_owned() + &extra, style);
+        if at < end {
+            span = span.fg(style::ACCENT).underlined().not_dim();
+        }
+        line.push_span(span);
+        at += letter.symbol.to_lowercase().len();
+        if line.width() > width {
+            while line.width() >= width.max(1) {
+                line.spans.pop();
+            }
+            if width > 0 {
+                line.push_span(Span::styled("…", style));
+            }
             break;
         }
-        cut.push(letter);
     }
-    if width > 0 {
-        cut.push('…');
-    }
-    cut
+    line
+}
+
+/// Colors headings, code, list marks and quotes. The text itself stays as it is.
+fn markdown(body: &str) -> impl Iterator<Item = Line<'_>> {
+    // How many backticks opened the current code block, 0 outside of one.
+    let mut fence = 0;
+    body.lines().map(move |line| {
+        let text = line.trim_start();
+        let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        let after = text
+            .strip_prefix(['-', '*', '+'])
+            .or(number.strip_prefix('.'));
+        let mut rest = after.filter(|rest| rest.starts_with(' ')).unwrap_or(line);
+        // A code block can start on the line of a list item.
+        let code = rest.trim_start();
+        let after = code.trim_start_matches('`');
+        let ticks = code.len() - after.len();
+        if ticks >= fence.max(3) && !after.contains('`') {
+            fence = if fence > 0 { 0 } else { ticks };
+            return line.dim().into();
+        }
+        if fence > 0 {
+            return line.fg(style::ACCENT).into();
+        }
+        if text.starts_with('>') {
+            return line.dim().into();
+        }
+        let after = line.trim_start_matches('#');
+        if (1..=6).contains(&(line.len() - after.len())) && after.starts_with(' ') {
+            return line.bold().into();
+        }
+        let mut spans = vec![line[..line.len() - rest.len()].dim()];
+        while let Some(start) = rest.find('`')
+            && let Some(len) = rest[start + 1..].find('`')
+        {
+            let (code, after) = rest.split_at(start + len + 2);
+            spans.extend([code[..start].into(), code[start..].fg(style::ACCENT)]);
+            rest = after;
+        }
+        spans.push(rest.into());
+        spans.into()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use ratatui::{backend::TestBackend, crossterm::event::KeyEvent};
+    use ratatui::{backend::TestBackend, crossterm::event::KeyEvent, style::Modifier};
 
     use super::*;
 
@@ -542,6 +613,54 @@ mod tests {
             let (action, _) = press(&mut browser, &[KeyCode::Char(answer), KeyCode::Enter]);
             assert_eq!(action, expected);
         }
+    }
+
+    #[test]
+    fn highlights_whole_letters() {
+        let marked = |text, width, query| {
+            let spans = highlight(text, width, query, Style::new()).spans;
+            let hits = spans.iter().filter(|span| span.style != Style::new());
+            hits.map(|span| &*span.content).collect::<String>()
+        };
+        assert_eq!(marked("İİ Review", 20, "re review"), "Review");
+        assert_eq!(marked("日本 cafe\u{301}s", 20, "cafe"), "cafe\u{301}");
+        assert_eq!(marked("a review", 6, "review"), "rev");
+    }
+
+    #[test]
+    fn markdown_only_changes_colors() {
+        let body = "# a\n  1. b `c` `\n````md\n# d\n```\n````\n> e";
+        let lines: Vec<_> = markdown(body).collect();
+        let text: Vec<_> = lines.iter().map(Line::to_string).collect();
+        assert_eq!(text.join("\n"), body);
+        assert_eq!(lines[0], "# a".bold().into());
+        assert_eq!(lines[1].spans[2], "`c`".fg(style::ACCENT));
+        assert_eq!(lines[3], "# d".fg(style::ACCENT).into());
+        assert_eq!(lines[4], "```".fg(style::ACCENT).into());
+        assert_eq!(lines[6], "> e".dim().into());
+    }
+
+    #[test]
+    fn draws_marks_and_colors() {
+        let mut browser = browser();
+        let text = "+++\ndescription = 'ﾊﾟｿｺﾝ review'\n+++\n- ```\n  # a\n  ```\n# Title";
+        browser.prompts = vec![Prompt::parse("a", text).unwrap(); 50];
+        browser.query = "REVIEW".into();
+        let (_, screen) = press(&mut browser, &[KeyCode::Down; 30]);
+        // Four prompts fit in the list, and the preview shows one of them.
+        assert_eq!(screen.matches("ﾊﾟｿｺﾝ review").count(), 5, "{screen}");
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let cells = &terminal
+            .draw(|frame| browser.draw(frame))
+            .unwrap()
+            .buffer
+            .content;
+        let marked = cells
+            .iter()
+            .filter(|cell| cell.modifier == Modifier::UNDERLINED);
+        assert_eq!(marked.count(), 4 * "review".len());
+        let title = cells.iter().find(|cell| cell.symbol() == "T").unwrap();
+        assert_eq!(title.modifier, Modifier::BOLD);
     }
 
     #[test]
