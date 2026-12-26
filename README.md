@@ -3,8 +3,35 @@
 Save, find and reuse your frequently used prompts from the terminal.
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/christopherlai/cue/main/install.sh | sh
+```
+
+This installs the latest version on macOS or Linux, on arm64 or x86_64. It
+checks the download and puts `cue` in `~/.local/bin`, without `sudo`. Run it
+again to update.
+
+To choose the version or the folder, set them before `sh`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/christopherlai/cue/main/install.sh | CUE_VERSION=0.1.0 CUE_INSTALL_DIR=~/bin sh
+```
+
+To remove cue, run `rm ~/.local/bin/cue`. Your prompts stay where they are, see
+[Storage](#storage).
+
+If you ran `cue rex install`, first take `require("cue")` and any cue shortcuts
+out of Rex's `init.lua`, because Rex's config fails if the file it loads is gone.
+Then delete `~/.config/rex/cue.lua` and `~/.claude/skills/cue-rex`, and run
+`rex config reload`.
+
+To build it from source instead, run this in a copy of this repository:
+
+```sh
 cargo install --path .
 ```
+
+The [CUE language](https://cuelang.org) also has a command named `cue`. If you
+have both, the one that comes first on your `PATH` runs.
 
 ## Browse
 
@@ -109,3 +136,18 @@ tags = ["git"]
 
 Review this diff for bugs.
 ```
+
+## Making a release
+
+Change the version in `Cargo.toml` and run `cargo build`, which updates
+`Cargo.lock` too. Commit and push both, then push a tag with the same version:
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+GitHub runs the tests first, and publishes nothing if anything fails.
+
+## License
+
+cue is available under the [MIT license](LICENSE).

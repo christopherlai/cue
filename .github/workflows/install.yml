@@ -1,0 +1,44 @@
+name: Install script
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - install.sh
+      - tests/install.sh
+      - .github/workflows/install.yml
+  pull_request:
+    paths: *paths
+  # A release made by a workflow does not start other workflows, so wait for
+  # the Release workflow instead.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  test:
+    if: github.event_name != 'workflow_run'
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: shellcheck install.sh tests/install.sh
+      - run: tests/install.sh
+
+  # The same line as in the README, with the real release.
+  install:
+    if: github.event.workflow_run.conclusion == 'success'
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: curl -fsSL https://raw.githubusercontent.com/christopherlai/cue/main/install.sh | sh
+      - run: ~/.local/bin/cue --version
