@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      COPYFILE_DISABLE: 1 # keeps extra "._" files out of the archives made on a Mac
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version in Cargo.toml
+        run: grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      # The Mac runners can run the Intel version too, through Rosetta.
+      - name: Build, and run cue from the finished archive
+        run: |
+          rustup update stable --no-self-update # the same Rust as in ci.yml
+          rustup target add "$TARGET"
+          cargo build --release --locked --target "$TARGET"
+          tar -czf "cue-$TARGET.tar.gz" LICENSE README.md -C "target/$TARGET/release" cue
+          tar -xzf "cue-$TARGET.tar.gz" cue
+          ./cue --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cue-${{ matrix.target }}
+          path: cue-${{ matrix.target }}.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all commits and tags, for the notes
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      # gh keeps the release as a draft until every file is uploaded.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # There is no previous tag for the first release, so it lists every commit.
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" || true)
+          git log --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME" > notes.md
+          sha256sum cue-*.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md cue-*.tar.gz SHA256SUMS
