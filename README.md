@@ -76,14 +76,14 @@ require("cue")
 
 | Action | What it does |
 |---|---|
-| Cue: Paste Prompt… | Pastes the prompt you choose into the focused pane, without pressing Enter |
+| Cue: Select Prompt… | Pastes the prompt you choose into the focused pane, without pressing Enter |
 | Cue: Save Clipboard as Prompt… | Asks for a name and saves the clipboard text under it (Mac only) |
 | Cue: Browse Prompts | Opens `cue` in a split to the right |
 
 To open one with a shortcut, add a line like this to `init.lua`:
 
 ```lua
-rex.bind("alt+cmd+p", "cue_paste")
+rex.bind("alt+cmd+p", "cue_select")
 ```
 
 ## Storage

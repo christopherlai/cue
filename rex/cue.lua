@@ -17,11 +17,11 @@ local function answer(value, why, detail)
 end
 
 rex.action{
-  name        = "cue_paste",
-  title       = "Cue: Paste Prompt…",
+  name        = "cue_select",
+  title       = "Cue: Select Prompt…",
   description = "Choose a prompt and paste it into the focused pane, without pressing Enter",
   category    = "Cue",
-  keywords    = "prompts insert agent",
+  keywords    = "prompts paste insert agent",
   run         = function(ctx)
     local prompts = rex.json.decode(run({ cue, "list", "--json" }, { env = { CUE_DIR = cue_dir } }))
     if #prompts == 0 then error("no prompts saved in " .. cue_dir, 0) end
@@ -36,7 +36,7 @@ rex.action{
     end
 
     local name = answer(rex.ui.pick{
-      title       = "Paste prompt",
+      title       = "Select prompt",
       placeholder = "Filter prompts",
       items       = items,
     })
