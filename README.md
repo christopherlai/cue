@@ -21,14 +21,14 @@ and press Enter to copy.
 | Page Up / Page Down | Scroll the preview |
 | Esc | Cancel or quit |
 
-`cue pick` opens the same screen, without the keys that change prompts, and prints the prompt you choose, so you can
-use it inside other commands:
+`cue select` opens the same screen, without the keys that change prompts, and
+prints the prompt you choose. You can use it inside other commands:
 
 ```sh
-prompt=$(cue pick) && claude "$prompt"
+prompt=$(cue select) && claude "$prompt"
 ```
 
-The `&&` means claude only starts if you picked something, not if you cancelled.
+The `&&` means claude only starts if you selected something, not if you cancelled.
 
 ## Commands
 
@@ -61,10 +61,10 @@ command palette. Run it again after updating cue, or after moving cue or your
 prompt folder.
 
 The skill teaches your agent to send a saved prompt to another pane, open the
-picker for you or save a new prompt. Sending prompts to other panes needs `jq`.
-The skill goes in Claude's skills folder, `~/.claude/skills` unless you set
-`CLAUDE_CONFIG_DIR`. Use `--skills-dir` for an agent that keeps its skills
-somewhere else.
+selection screen for you or save a new prompt. Sending prompts to other panes
+needs `jq`. The skill goes in Claude's skills folder, `~/.claude/skills` unless
+you set `CLAUDE_CONFIG_DIR`. Use `--skills-dir` for an agent that keeps its
+skills somewhere else.
 
 The palette actions go in `cue.lua` in your Rex config folder,
 `$XDG_CONFIG_HOME/rex`, else `~/.config/rex`. To turn them on, add this line to

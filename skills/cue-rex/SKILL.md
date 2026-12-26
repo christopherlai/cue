@@ -54,12 +54,13 @@ Capture the pane again to check that the prompt arrived.
 
 ## Let the user choose
 
-Open the picker in a pane below yours. The command waits until they are done:
+Open the selection screen in a pane below yours. The command waits until they
+are done:
 
 ```sh
 choice=$(mktemp)
-rex split -b "$REX_BLOCK" --split=below --label "Pick a prompt" --interactive --wait -- \
-  sh -c 'cue pick > "$1"' sh "$choice" && cat "$choice"
+rex split -b "$REX_BLOCK" --split=below --label "Select a prompt" --interactive --wait -- \
+  sh -c 'cue select > "$1"' sh "$choice" && cat "$choice"
 ```
 
 Exit code 1 usually means they cancelled, so ask what they want instead. For any

@@ -33,7 +33,7 @@ enum Command {
         json: bool,
     },
     /// Choose a prompt on screen and print its text
-    Pick {
+    Select {
         /// Words to start searching for
         query: Vec<String>,
     },
@@ -127,9 +127,9 @@ impl Cli {
                 };
                 writeln!(io::stdout(), "{text}")?;
             }
-            Command::Pick { query } => {
+            Command::Select { query } => {
                 let Some(prompt) = tui::browse(&store, query.join(" "), true)? else {
-                    bail!("nothing was picked");
+                    bail!("nothing was selected");
                 };
                 writeln!(io::stdout(), "{}", prompt.body)?;
             }

@@ -1,5 +1,5 @@
 //! The full-screen prompt browser. It draws on stderr, so the output of
-//! `$(cue pick)` is only the chosen prompt.
+//! `$(cue select)` is only the chosen prompt.
 
 use std::io::{self, IsTerminal, Stderr};
 
@@ -27,14 +27,14 @@ use crate::{
     store::{Listing, Store},
 };
 
-/// Runs until the user leaves. Enter returns the prompt when `picking` and
+/// Runs until the user leaves. Enter returns the prompt when `selecting` and
 /// copies it otherwise.
-pub fn browse(store: &Store, query: String, picking: bool) -> Result<Option<Prompt>> {
-    // Not stdout, which `$(cue pick)` captures.
+pub fn browse(store: &Store, query: String, selecting: bool) -> Result<Option<Prompt>> {
+    // Not stdout, which `$(cue select)` captures.
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         bail!("browsing prompts needs a terminal for stdin and stderr");
     }
-    let mut browser = Browser::new(store.list()?, query, picking);
+    let mut browser = Browser::new(store.list()?, query, selecting);
     let _restore = RestoreTerminal;
     enter_screen()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
@@ -49,7 +49,7 @@ pub fn browse(store: &Store, query: String, picking: bool) -> Result<Option<Prom
             Action::Refresh => Ok(std::mem::take(&mut browser.status)),
             // Read again, as the file may have changed since it was listed.
             Action::Choose(name) => match store.get(&name) {
-                Ok(prompt) if picking => return Ok(Some(prompt)),
+                Ok(prompt) if selecting => return Ok(Some(prompt)),
                 Ok(prompt) => clipboard::copy(&prompt.body).map(|()| format!("Copied {name}")),
                 Err(error) => Err(error),
             },
@@ -142,14 +142,14 @@ struct Browser {
     prompts: Vec<Prompt>,
     query: String,
     question: Option<(Question, String)>,
-    picking: bool,
+    selecting: bool,
     list: ListState,
     scroll: u16,
     status: String,
 }
 
 impl Browser {
-    fn new(listing: Listing, query: String, picking: bool) -> Self {
+    fn new(listing: Listing, query: String, selecting: bool) -> Self {
         let status = match listing.problems.len() {
             0 => String::new(),
             n => format!("Skipped {n} unreadable file(s), see `cue list`"),
@@ -158,7 +158,7 @@ impl Browser {
             prompts: listing.prompts,
             query,
             question: None,
-            picking,
+            selecting,
             list: ListState::default().with_selected(Some(0)),
             scroll: 0,
             status,
@@ -186,7 +186,7 @@ impl Browser {
     fn handle(&mut self, event: Event) -> Option<Action> {
         let key = match event {
             Event::Key(key) => key,
-            // As typed keys, a line break would pick a prompt and leave the
+            // As typed keys, a line break would choose a prompt and leave the
             // rest of the paste to the shell.
             Event::Paste(text) => {
                 self.edit_text(|input| input.push_str(&text));
@@ -199,7 +199,7 @@ impl Browser {
         self.status.clear();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let idle = self.question.is_none();
-        let manage = ctrl && idle && !self.picking;
+        let manage = ctrl && idle && !self.selecting;
         let selected = self.selected().map(|prompt| prompt.name.clone());
         match key.code {
             KeyCode::Char('c') if ctrl => return Some(Action::Quit),
@@ -265,8 +265,8 @@ impl Browser {
                 Line::from(vec![label.bold(), answer.as_str().into()]).into()
             }
             None if !self.status.is_empty() => Text::from(self.status.as_str()).yellow(),
-            None if self.picking => {
-                Text::from("Enter pick  Up/Down move  PgUp/PgDn scroll  Esc quit").dim()
+            None if self.selecting => {
+                Text::from("Enter select  Up/Down move  PgUp/PgDn scroll  Esc quit").dim()
             }
             None => Text::from("Enter copy  ^N new  ^E edit  ^R rename  ^D delete  Esc quit").dim(),
         };
@@ -374,19 +374,19 @@ mod tests {
     }
 
     #[test]
-    fn typing_filters_and_enter_picks() {
+    fn typing_filters_and_enter_selects() {
         let mut browser = browser();
-        let (picked, _) = press(&mut browser, &[KeyCode::Down, KeyCode::Enter]);
-        assert_eq!(picked, Some(Action::Choose("b".into())));
-        let (picked, screen) = press(&mut browser, &[KeyCode::Char('l'), KeyCode::Enter]);
-        assert_eq!(picked, Some(Action::Choose("long".into())));
+        let (chosen, _) = press(&mut browser, &[KeyCode::Down, KeyCode::Enter]);
+        assert_eq!(chosen, Some(Action::Choose("b".into())));
+        let (chosen, screen) = press(&mut browser, &[KeyCode::Char('l'), KeyCode::Enter]);
+        assert_eq!(chosen, Some(Action::Choose("long".into())));
         assert!(screen.contains("Prompts 1/3"), "{screen}");
-        let (picked, _) = press(&mut browser, &[KeyCode::Char('x'), KeyCode::Enter]);
-        assert!(picked.is_none());
+        let (chosen, _) = press(&mut browser, &[KeyCode::Char('x'), KeyCode::Enter]);
+        assert!(chosen.is_none());
     }
 
     #[test]
-    fn pasting_a_line_break_searches_without_picking() {
+    fn pasting_a_line_break_searches_without_selecting() {
         let mut browser = browser();
         assert_eq!(browser.handle(Event::Paste("long\n".into())), None);
         assert_eq!(browser.selected().unwrap().name, "long");
@@ -400,14 +400,14 @@ mod tests {
         assert!(screen.contains("line 50"), "{screen}");
         let (_, screen) = press(&mut browser, &[KeyCode::PageUp]);
         assert!(!screen.contains("line 50"), "{screen}");
-        let (picked, _) = press(&mut browser, &[KeyCode::Up, KeyCode::Enter]);
-        assert_eq!(picked, Some(Action::Choose("b".into())));
+        let (chosen, _) = press(&mut browser, &[KeyCode::Up, KeyCode::Enter]);
+        assert_eq!(chosen, Some(Action::Choose("b".into())));
     }
 
     #[test]
     fn deleting_and_renaming_ask_first() {
         let mut browser = browser();
-        browser.picking = false;
+        browser.selecting = false;
         for (answer, expected) in [('n', None), ('y', Some(Action::Delete("a".into())))] {
             assert_eq!(ctrl(&mut browser, 'd'), None);
             let (action, _) = press(&mut browser, &[KeyCode::Char(answer), KeyCode::Enter]);
@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn picking_changes_nothing() {
+    fn selecting_changes_nothing() {
         let mut browser = browser();
         for key in ['n', 'e', 'r', 'd'] {
             assert_eq!(ctrl(&mut browser, key), None);
