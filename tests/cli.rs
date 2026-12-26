@@ -156,13 +156,17 @@ fn rex_install_writes_the_skill_and_the_palette_actions() {
 /// tests leave the real one alone.
 #[cfg(unix)]
 fn copy_with(cue: &Cue, script: &str) -> std::process::ExitStatus {
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    for name in ["pbcopy", "wl-copy"] {
-        let path = cue.dir.path().join(name);
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    // Written by another process, because commands started by other tests could
+    // inherit the open file, and Linux does not run a file open for writing.
+    let written = Command::new("sh")
+        .arg("-c")
+        .arg(r#"echo "$1" | tee pbcopy > wl-copy && chmod +x pbcopy wl-copy"#)
+        .arg("sh")
+        .arg(format!("#!/bin/sh\n{script}"))
+        .current_dir(cue.dir.path())
+        .status()
+        .unwrap();
+    assert!(written.success());
     cue.command(&["copy", "a"])
         .env("PATH", cue.dir.path())
         .env("WAYLAND_DISPLAY", "test")
@@ -184,7 +188,8 @@ fn copy_pipes_the_text_to_the_clipboard_command() {
 #[test]
 fn copy_fails_when_the_clipboard_command_does() {
     let cue = Cue::new();
-    cue.ok(&["add", "a", &"x".repeat(300_000)]);
+    // More than a pipe holds, but less than Linux allows in one argument.
+    cue.ok(&["add", "a", &"x".repeat(100_000)]);
     assert!(!copy_with(&cue, "exit 1").success());
 }
 
