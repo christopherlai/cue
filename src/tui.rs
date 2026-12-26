@@ -402,7 +402,9 @@ impl Browser {
             // Leaves room for the scroll bar.
             let [text_area, _] = Layout::horizontal([Fill(1), Length(2)]).areas(inner);
             let text = Paragraph::new(lines).wrap(Wrap { trim: false });
-            let hidden = (text.line_count(text_area.width) as u16).saturating_sub(text_area.height);
+            // Ratatui can't scroll further than a u16.
+            let rows = text.line_count(text_area.width).min(u16::MAX.into()) as u16;
+            let hidden = rows.saturating_sub(text_area.height);
             self.scroll = self.scroll.min(hidden);
             frame.render_widget(text.scroll((self.scroll, 0)), text_area);
             if hidden > 0 {
@@ -602,6 +604,12 @@ mod tests {
         assert!(!screen.contains("line 50"), "{screen}");
         let (chosen, _) = press(&mut browser, &[KeyCode::Up, KeyCode::Enter]);
         assert_eq!(chosen, Some(Action::Choose("b".into())));
+
+        // More rows than fit in a u16.
+        browser.prompts[1].body = "x\n".repeat(66_000);
+        browser.scroll = 60_000;
+        press(&mut browser, &[KeyCode::PageDown]);
+        assert_eq!(browser.scroll, 60_010);
     }
 
     #[test]
