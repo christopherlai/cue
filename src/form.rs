@@ -9,8 +9,8 @@ use ratatui::{
         Layout,
     },
     style::{Style, Stylize},
-    text::{Span, Text},
-    widgets::{Block, Paragraph, Wrap},
+    text::Line,
+    widgets::{Block, BorderType, Borders, Padding, Paragraph, Wrap},
 };
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 
@@ -18,6 +18,7 @@ use crate::{
     editor,
     prompt::Prompt,
     store::Store,
+    style::{self, ACCENT},
     tui::{self, Screen},
 };
 
@@ -209,47 +210,102 @@ impl Form {
     }
 
     fn draw(&mut self, frame: &mut Frame) {
+        let page = style::page(frame.area());
         let bottom = if self.dropping {
-            Text::from("Drop your changes? Press y to drop them, or any other key to go on").bold()
+            let mut line = style::keys(&[("y", "drop them"), ("any other key", "go on")]);
+            let question = " Drop your changes? ".bold().reversed();
+            line.spans.splice(0..0, [question, "  ".into()]);
+            line.into()
         } else if !self.status.is_empty() {
-            Text::from(self.status.as_str()).yellow()
+            style::message(&self.status, false)
         } else {
-            Text::from("Tab next  Ctrl+S save  Ctrl+O open in editor  Esc cancel").dim()
+            let open = match page.width {
+                ..62 => "editor",
+                _ => "open in editor",
+            };
+            style::keys(&[
+                ("tab", "next"),
+                ("^S", "save"),
+                ("^O", open),
+                ("esc", "cancel"),
+            ])
+            .into()
         };
         let bottom = Paragraph::new(bottom).wrap(Wrap { trim: false });
-        let [main, footer] = Layout::vertical([
+        let space = u16::from(page.height >= 20);
+        let [title, fields, main, footer] = Layout::vertical([
+            Length(1 + space),
+            Length(3 + space),
             Fill(1),
-            Length(bottom.line_count(frame.area().width) as u16),
+            Length(bottom.line_count(page.width) as u16),
         ])
-        .areas(frame.area());
+        .areas(page);
         frame.render_widget(bottom, footer);
 
-        let title = match &self.old {
-            Some(old) => format!(" Edit {} ", old.name),
-            None => " New prompt ".to_owned(),
+        let heading = match &self.old {
+            Some(old) => format!("Edit {}", old.name),
+            None => "New prompt".to_owned(),
         };
-        let block = Block::bordered().title(title);
-        let inner = block.inner(main);
-        frame.render_widget(block, main);
+        frame.render_widget(heading.fg(ACCENT).bold(), title);
 
-        let style = |index| match index == self.focus {
-            true => Style::new().reversed(),
-            false => Style::new(),
-        };
-        for (index, field) in self.fields.iter_mut().enumerate() {
-            field.set_cursor_style(style(index));
+        let mut lines = Block::new()
+            .borders(Borders::TOP | Borders::BOTTOM)
+            .border_style(Style::new().dim())
+            .padding(Padding::vertical(space));
+        let text = lines.inner(main);
+        let [name, description, tags] = Layout::vertical([Length(1); 3]).areas(fields);
+        let rows = [
+            ("Name", "lowercase letters, digits, - and _", name),
+            ("Description", "what it is for", description),
+            ("Tags", "separated by commas", tags),
+            ("", "the prompt itself", text),
+        ];
+        for (index, (label, hint, row)) in rows.into_iter().enumerate() {
+            let field = &mut self.fields[index];
+            let active = index == self.focus;
+            let width = if index == TEXT { 0 } else { 14 };
+            let [left, middle, right] =
+                Layout::horizontal([Length(2), Length(width), Fill(1)]).areas(row);
+            if active {
+                let bar = Block::new()
+                    .borders(Borders::LEFT)
+                    .border_type(BorderType::QuadrantOutside)
+                    .border_style(ACCENT);
+                frame.render_widget(bar, left);
+                frame.render_widget(label.fg(ACCENT).bold(), middle);
+                field.set_cursor_style(Style::new().reversed());
+            } else {
+                frame.render_widget(label.dim(), middle);
+                field.set_cursor_style(Style::new());
+            }
+            if active || index == TEXT {
+                frame.render_widget(&*field, right);
+            } else {
+                // The field itself would show the end of a long line.
+                let line = Line::from(field.lines()[0].as_str());
+                let cut = line.width() > right.width as usize;
+                let [start, end] = Layout::horizontal([Fill(1), Length(cut.into())]).areas(right);
+                frame.render_widget(line, start);
+                frame.render_widget(Line::from("…"), end);
+            }
+            if field.is_empty() {
+                // Not the field's own hint, which starts after the cursor.
+                frame.render_widget(hint.dim(), right);
+            }
         }
-        let [name, description, tags, text] =
-            Layout::vertical([Length(1), Length(1), Length(1), Fill(1)]).areas(inner);
-        let rows = [("Name", name), ("Description", description), ("Tags", tags)];
-        for (index, (label, row)) in rows.into_iter().enumerate() {
-            let [left, right] = Layout::horizontal([Length(13), Fill(1)]).areas(row);
-            frame.render_widget(Span::styled(label, style(index).bold()), left);
-            frame.render_widget(&self.fields[index], right);
+
+        // Known only once the text is drawn. Rows past the end give the last one.
+        let field = &self.fields[TEXT];
+        let top = field.scroll_offset().0 as usize;
+        let end = top + text.height as usize;
+        if top > 0 {
+            lines = lines.title_top(Line::from(" ↑ more").right_aligned().dim());
         }
-        let title = Span::styled(" Prompt ", style(TEXT));
-        self.fields[TEXT].set_block(Block::bordered().title(title));
-        frame.render_widget(&self.fields[TEXT], text);
+        if field.screen_to_data(end, 0) != field.screen_to_data(end.max(1) - 1, 0) {
+            lines = lines.title_bottom(Line::from(" ↓ more").right_aligned().dim());
+        }
+        frame.render_widget(lines, main);
+        style::respect_no_color(frame);
     }
 }
 
