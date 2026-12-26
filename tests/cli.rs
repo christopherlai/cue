@@ -287,6 +287,7 @@ fn writing_in_the_form_never_loses_work() {
             let _ = sender.send(String::from_utf8_lossy(&buffer[..length]).into_owned());
         }
     });
+    // Waits for one word, as spaces that were already there are not drawn again.
     let mut press = |text: &str, expected: &str| {
         keys.write_all(text.as_bytes()).unwrap();
         let mut seen = String::new();
@@ -298,21 +299,21 @@ fn writing_in_the_form_never_loses_work() {
         }
     };
     press("", "0/0");
-    press("\x0e", "New prompt");
+    press("\x0e", "New");
     press("new\t\tgit, code\tone\rtwo\x0f", "three");
-    press("\x13", "Added new");
+    press("\x13", "Added");
     assert_eq!(cue.ok(&["show", "new"]), "one\ntwo\nthree\n");
     assert_eq!(cue.ok(&["list"]), "new    [git, code]\n");
 
-    press("\x05", "Edit new");
-    press("zero\r\x13", "Updated new");
+    press("\x05", "Edit");
+    press("zero\r\x13", "Updated");
     assert_eq!(cue.ok(&["show", "new"]), "zero\none\ntwo\nthree\n");
 
-    press("\x05", "Edit new");
+    press("\x05", "Edit");
     fs::write(prompt, "theirs").unwrap();
     press("mine\r\x13", "elsewhere");
     // Back to the name, where the cursor is at the end.
-    press("\x1b[Z\x1b[Z\x1b[Z2\x13", "Added new2");
+    press("\x1b[Z\x1b[Z\x1b[Z2\x13", "Added");
     press("\x1b", "");
     assert!(browser.wait().unwrap().success());
     assert_eq!(cue.ok(&["show", "new"]), "theirs\n");

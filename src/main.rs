@@ -5,6 +5,7 @@ mod form;
 mod prompt;
 mod rex;
 mod store;
+mod style;
 mod tui;
 
 use std::{

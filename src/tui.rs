@@ -3,7 +3,7 @@
 
 use std::io::{self, IsTerminal, Stderr};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
@@ -15,10 +15,16 @@ use ratatui::{
         execute,
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
-    layout::{Constraint, Layout},
+    layout::{
+        Constraint::{Fill, Length, Percentage},
+        Layout,
+    },
     style::{Style, Stylize},
-    text::{Line, Text},
-    widgets::{Block, List, ListState, Paragraph, Wrap},
+    text::{Line, Span},
+    widgets::{
+        Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
+        Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+    },
 };
 
 use crate::{
@@ -26,6 +32,7 @@ use crate::{
     form::{self, Form},
     prompt::Prompt,
     store::{Listing, Store},
+    style,
 };
 
 /// Runs until the user leaves. Enter returns the prompt when `selecting` and
@@ -45,7 +52,7 @@ pub fn browse(
         let mut select = browser.selected().map(|prompt| prompt.name.clone());
         let result = match action {
             Action::Quit => return Ok(None),
-            Action::Refresh => Ok(std::mem::take(&mut browser.status)),
+            Action::Refresh => std::mem::replace(&mut browser.status, Ok(String::new())),
             // Read again, as the file may have changed since it was listed.
             Action::Choose(name) => match store.get(&name) {
                 Ok(prompt) if selecting => return Ok(Some(prompt)),
@@ -71,7 +78,7 @@ pub fn browse(
             }
             Action::Delete(name) => store.delete(&name).map(|()| format!("Deleted {name}")),
         };
-        browser.status = result.unwrap_or_else(|error| format!("{error:#}"));
+        browser.status = result;
         browser.prompts = store.list()?.prompts;
         browser.select(select);
     }
@@ -145,14 +152,15 @@ struct Browser {
     selecting: bool,
     list: ListState,
     scroll: u16,
-    status: String,
+    /// Says how the last action went. Empty when there is nothing to say.
+    status: Result<String>,
 }
 
 impl Browser {
     fn new(listing: Listing, query: String, selecting: bool) -> Self {
         let status = match listing.problems.len() {
-            0 => String::new(),
-            n => format!("Skipped {n} unreadable file(s), see `cue list`"),
+            0 => Ok(String::new()),
+            n => Err(anyhow!("Skipped {n} unreadable file(s), see `cue list`")),
         };
         Self {
             prompts: listing.prompts,
@@ -196,7 +204,7 @@ impl Browser {
             Event::FocusGained => return Some(Action::Refresh),
             _ => return None,
         };
-        self.status.clear();
+        self.status = Ok(String::new());
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let idle = self.deleting.is_none();
         let manage = ctrl && idle && !self.selecting;
@@ -250,85 +258,215 @@ impl Browser {
     }
 
     fn draw(&mut self, frame: &mut Frame) {
-        let bottom = match &self.deleting {
-            Some((name, answer)) => {
-                let label = format!("Delete {name}? Type y and press Enter: ");
-                Line::from(vec![label.bold(), answer.as_str().into()]).into()
-            }
-            None if !self.status.is_empty() => Text::from(self.status.as_str()).yellow(),
-            None if self.selecting => {
-                Text::from("Enter select  Up/Down move  PgUp/PgDn scroll  Esc quit").dim()
-            }
-            None => Text::from("Enter copy  ^N new  ^E edit  ^D delete  Esc quit").dim(),
+        let area = frame.area();
+        let page = style::page(area);
+        // Small windows do without the empty lines, and very short ones also
+        // without the title and the line above the keys.
+        let gap = u16::from(page != area);
+        let tall = u16::from(page.height >= 10);
+        let wide = area.width >= 80;
+        let line = Style::new().dim();
+
+        let prompts = self.prompts.iter();
+        let found: Vec<_> = prompts.filter(|p| p.matches(&self.query)).collect();
+        // A selection that ran off the end goes back to the last prompt.
+        let selected = self.list.selected().unwrap_or(0);
+        let selected = found.len().checked_sub(1).map(|last| selected.min(last));
+        self.list.select(selected);
+
+        let position = format!("{}/{}", selected.map_or(0, |index| index + 1), found.len());
+        let bottom_width = page.width.saturating_sub(position.len() as u16 + 2);
+        let bottom = match &self.status {
+            Ok(message) if !message.is_empty() => style::message(message, true),
+            Err(error) => style::message(&format!("{error:#}"), false),
+            _ if self.selecting => style::keys(&[
+                ("↵", "select"),
+                ("↑↓", "move"),
+                ("pgup/pgdn", "scroll"),
+                ("esc", "quit"),
+            ])
+            .into(),
+            _ => style::keys(&[
+                ("↵", "copy"),
+                ("^N", "new"),
+                ("^E", "edit"),
+                ("^D", "delete"),
+                ("esc", "quit"),
+            ])
+            .into(),
         };
-        let asking = self.deleting.as_ref().map(|_| bottom.width() as u16);
         // Wrapped, because errors can be long.
         let bottom = Paragraph::new(bottom).wrap(Wrap { trim: false });
-        let [search, main, footer] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Fill(1),
-            Constraint::Length(bottom.line_count(frame.area().width) as u16),
+        let mut rows = bottom.line_count(bottom_width) as u16;
+        // Only an error may push the list away.
+        if self.status.is_ok() {
+            rows = rows.min(1 + tall);
+        }
+        let [title, _, search, _, main, rule, mut footer] = Layout::vertical([
+            Length(tall),
+            Length(gap),
+            Length(1),
+            Length(if wide { gap * 2 } else { gap }),
+            Fill(1),
+            Length(tall),
+            Length(rows),
         ])
-        .areas(frame.area());
-        let [names, preview] = if main.width >= 80 {
-            Layout::horizontal([Constraint::Percentage(35), Constraint::Fill(1)]).areas(main)
-        } else {
-            Layout::vertical([Constraint::Percentage(40), Constraint::Fill(1)]).areas(main)
-        };
+        .areas(page);
 
-        let search_line = Line::from(vec!["Search: ".bold(), self.query.as_str().into()]);
-        frame.set_cursor_position(match asking {
-            Some(width) => (width, footer.y),
-            None => (search_line.width() as u16, search.y),
-        });
+        let mut total = match self.prompts.len() {
+            1 => "1 prompt".to_owned(),
+            n => format!("{n} prompts"),
+        };
+        if !self.query.is_empty() {
+            total = format!("{} of {total}", found.len());
+        }
+        frame.render_widget("cue".bold().fg(style::ACCENT), title);
+        frame.render_widget(Line::from(total.dim()).right_aligned(), title);
+
+        let mut search_line = Line::from(vec!["❯ ".bold().fg(style::ACCENT), (&self.query).into()]);
+        frame.set_cursor_position((search.x + search_line.width() as u16, search.y));
+        if self.query.is_empty() {
+            search_line.push_span("Search names, descriptions and tags".dim());
+        }
         frame.render_widget(search_line, search);
 
-        let items: Vec<_> = self
-            .prompts
-            .iter()
-            .filter(|prompt| prompt.matches(&self.query))
-            .map(|prompt| {
-                let description = prompt.description.as_str().dim();
-                Line::from(vec![prompt.name.as_str().into(), "  ".into(), description])
-            })
-            .collect();
-        let title = format!(" Prompts {}/{} ", items.len(), self.prompts.len());
-        let list = List::new(items)
-            .block(Block::bordered().title(title))
-            .highlight_style(Style::new().reversed());
-        // Rendering also moves a selection that ran off the end back in range.
-        frame.render_stateful_widget(list, names, &mut self.list);
+        frame.render_widget(Block::new().borders(Borders::TOP).border_style(line), rule);
+        frame.render_widget(Line::from(position.dim()).right_aligned(), footer);
+        footer.width = bottom_width;
+        frame.render_widget(bottom, footer);
 
-        if let Some(prompt) = self.selected() {
-            let mut lines = vec![];
+        if let Some(selected) = selected {
+            let split = [Percentage(40), Fill(1)];
+            let [mut names, preview] = if wide {
+                Layout::horizontal(split).spacing(2).areas(main)
+            } else {
+                Layout::vertical(split).areas(main)
+            };
+            // The bar goes in the outer space, so that names line up with the title.
+            names.x = 0;
+            names.width += page.x;
+            let width = usize::from(names.width).saturating_sub(2);
+            let items = found.iter().enumerate().map(|(index, prompt)| {
+                let mut bar = Span::raw("  ");
+                let mut name = cut(&prompt.name, width).bold();
+                if index == selected {
+                    bar = "▌ ".fg(style::ACCENT);
+                    name = name.fg(style::ACCENT);
+                }
+                let room = width - name.width();
+                let tags = cut(&hashtags(prompt), room.saturating_sub(2));
+                let space = " ".repeat(room - Span::raw(&tags).width());
+                let description = cut(&prompt.description.replace('\n', " "), width);
+                let mut lines = vec![
+                    Line::from(vec![bar.clone(), name, space.into(), tags.dim()]),
+                    Line::from(vec![bar, description.dim()]),
+                    Line::default(),
+                ];
+                lines.truncate(if gap == 1 && wide { 3 } else { 2 }.min(names.height.into()));
+                ListItem::new(lines)
+            });
+            frame.render_stateful_widget(List::new(items), names, &mut self.list);
+
+            let prompt = found[selected];
+            let mut lines = vec![Line::from(prompt.name.as_str()).bold()];
             if !prompt.description.is_empty() {
-                lines.push(prompt.description.clone().bold().into());
+                lines.push(prompt.description.as_str().dim().into());
             }
             if !prompt.tags.is_empty() {
-                lines.push(prompt.tags.join(", ").cyan().into());
+                lines.push(hashtags(prompt).fg(style::ACCENT).into());
             }
-            if !lines.is_empty() {
-                lines.push(Line::default());
-            }
+            lines.push(Line::default());
             // Ratatui drops tab characters.
             let body = prompt.body.replace('\t', "    ");
-            lines.extend(body.lines().map(|line| Line::from(line.to_owned())));
+            lines.extend(body.lines().map(Line::from));
 
-            let block = Block::bordered().title(format!(" {} ", prompt.name));
+            let block = if wide {
+                Block::new()
+                    .borders(Borders::LEFT)
+                    .padding(Padding::left(2))
+            } else {
+                Block::new().borders(Borders::TOP)
+            };
             let inner = block.inner(preview);
+            frame.render_widget(block.border_style(line), preview);
+            // Leaves room for the scroll bar.
+            let [text_area, _] = Layout::horizontal([Fill(1), Length(2)]).areas(inner);
             let text = Paragraph::new(lines).wrap(Wrap { trim: false });
-            let hidden = (text.line_count(inner.width) as u16).saturating_sub(inner.height);
-            let scroll = self.scroll.min(hidden);
-            frame.render_widget(block, preview);
-            frame.render_widget(text.scroll((scroll, 0)), inner);
-            self.scroll = scroll;
-        } else if self.prompts.is_empty() {
-            let hint = "No prompts to show. Save one with `cue add <name>`.";
-            frame.render_widget(Paragraph::new(hint).wrap(Wrap { trim: true }), preview);
+            let hidden = (text.line_count(text_area.width) as u16).saturating_sub(text_area.height);
+            self.scroll = self.scroll.min(hidden);
+            frame.render_widget(text.scroll((self.scroll, 0)), text_area);
+            if hidden > 0 {
+                let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .begin_symbol(None)
+                    .end_symbol(None)
+                    .track_symbol(None)
+                    .thumb_symbol("┃")
+                    .style(line);
+                let mut state = ScrollbarState::new(usize::from(hidden) + 1)
+                    .position(self.scroll.into())
+                    .viewport_content_length(inner.height.into());
+                frame.render_stateful_widget(bar, inner, &mut state);
+            }
+        } else {
+            let (problem, hint) = if !self.prompts.is_empty() {
+                ("No matches", "Press Ctrl+U to clear the search.")
+            } else if self.selecting {
+                ("No prompts yet", "Add one with `cue add <name>`.")
+            } else {
+                ("No prompts yet", "Press Ctrl+N to add one.")
+            };
+            let text = vec![Line::from(problem.bold()), hint.dim().into()];
+            frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), main);
         }
 
-        frame.render_widget(bottom, footer);
+        if let Some((name, answer)) = &self.deleting {
+            let question = Line::from(format!("Delete {name}?")).bold();
+            let ask = Line::from(format!("Type y and press Enter: {answer}"));
+            let ask_width = ask.width() as u16;
+            let width = (question.width() as u16 + 6).max(46).min(area.width);
+            let text = Paragraph::new(vec![
+                question,
+                "This can't be undone.".dim().into(),
+                Line::default(),
+                ask,
+            ])
+            .wrap(Wrap { trim: false });
+            let height = text.line_count(width.saturating_sub(6)) as u16 + 2;
+            let popup = area.centered(Length(width), Length(height));
+            let block = Block::bordered()
+                .border_type(BorderType::Rounded)
+                .padding(Padding::horizontal(2));
+            let inner = block.inner(popup);
+            frame.render_widget(Clear, popup);
+            frame.render_widget(text.block(block), popup);
+            frame.set_cursor_position((inner.x + ask_width, inner.bottom() - 1));
+        }
+
+        style::respect_no_color(frame);
     }
+}
+
+fn hashtags(prompt: &Prompt) -> String {
+    let tags: Vec<_> = prompt.tags.iter().map(|tag| format!("#{tag}")).collect();
+    tags.join(" ")
+}
+
+/// Shortens text that is wider than `width`, ending it with `…`.
+fn cut(text: &str, width: usize) -> String {
+    if Span::raw(text).width() <= width {
+        return text.to_owned();
+    }
+    let mut cut = String::new();
+    for letter in text.chars() {
+        if Span::raw(format!("{cut}{letter}…")).width() > width {
+            break;
+        }
+        cut.push(letter);
+    }
+    if width > 0 {
+        cut.push('…');
+    }
+    cut
 }
 
 #[cfg(test)]
@@ -371,7 +509,7 @@ mod tests {
         assert_eq!(chosen, Some(Action::Choose("b".into())));
         let (chosen, screen) = press(&mut browser, &[KeyCode::Char('l'), KeyCode::Enter]);
         assert_eq!(chosen, Some(Action::Choose("long".into())));
-        assert!(screen.contains("Prompts 1/3"), "{screen}");
+        assert!(screen.contains("1 of 3 prompts"), "{screen}");
         let (chosen, _) = press(&mut browser, &[KeyCode::Char('x'), KeyCode::Enter]);
         assert!(chosen.is_none());
     }
