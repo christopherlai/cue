@@ -131,6 +131,8 @@ This installs two things: a skill for your coding agent and actions for the Rex
 command palette. Run it again after updating cue, or after moving cue or your
 prompt folder.
 
+![The Rex command palette with the three cue actions, over a terminal](docs/rex-palette.png)
+
 The skill teaches your agent to send a saved prompt to another pane, open the
 selection screen for you or save a new prompt. Sending prompts to other panes
 needs `jq`. The skill goes in Claude's skills folder, `~/.claude/skills` unless
