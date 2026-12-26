@@ -2,6 +2,11 @@
 
 Save, find and reuse your frequently used prompts from the terminal.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/cue-dark.png">
+  <img src="docs/cue-light.png" alt="cue in a terminal, with a list of prompts on the left and the text of the selected one on the right">
+</picture>
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/christopherlai/cue/main/install.sh | sh
 ```
