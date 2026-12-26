@@ -131,12 +131,25 @@ fn rename_and_rm() {
 }
 
 #[test]
-fn installs_the_skill_it_shows() {
+fn rex_install_writes_the_skill_and_the_palette_actions() {
     let cue = Cue::new();
-    let dir = cue.dir.path().join("skills");
-    cue.ok(&["skill", "install", "rex", "--dir", dir.to_str().unwrap()]);
-    let installed = std::fs::read_to_string(dir.join("cue-rex/SKILL.md")).unwrap();
-    assert_eq!(installed, cue.ok(&["skill", "show", "rex"]));
+    let config = cue.dir.path().join("config");
+    let skills = cue.dir.path().join("skills");
+    let output = cue
+        .command(&["rex", "install", "--skills-dir", skills.to_str().unwrap()])
+        .env("CUE_DIR", cue.dir.path().join("my \"prompts\""))
+        .env("XDG_CONFIG_HOME", &config)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let skill = std::fs::read_to_string(skills.join("cue-rex/SKILL.md")).unwrap();
+    assert_eq!(skill, include_str!("../skills/cue-rex/SKILL.md"));
+
+    let lua = std::fs::read_to_string(config.join("rex/cue.lua")).unwrap();
+    let prompts = format!("{}/my \\\"prompts\\\"", cue.dir.path().display());
+    assert!(lua.contains(concat!("local cue = \"", env!("CARGO_BIN_EXE_cue"), "\"\n")));
+    assert!(lua.contains(&format!("local cue_dir = \"{prompts}\"\n")));
 }
 
 /// Runs `cue copy a` with `script` standing in for both clipboard commands, so

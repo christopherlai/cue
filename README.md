@@ -47,21 +47,44 @@ cue rm code-review
 
 `list` and `show` take `--json`.
 
-## Agent skills
+## Rex
 
-Teach your coding agent to use your prompts in Rex. It can then send a saved
-prompt to another pane, open the picker for you or save a new prompt:
+Use your prompts in the Rex terminal. Install cue itself first, as shown at the
+top, then run:
 
 ```sh
-cue skill install rex
+cue rex install
 ```
 
-Install cue itself first, as shown at the top, so that new panes can find it.
-Sending prompts to other panes also needs `jq`.
+This installs two things: a skill for your coding agent and actions for the Rex
+command palette. Run it again after updating cue, or after moving cue or your
+prompt folder.
 
+The skill teaches your agent to send a saved prompt to another pane, open the
+picker for you or save a new prompt. Sending prompts to other panes needs `jq`.
 The skill goes in Claude's skills folder, `~/.claude/skills` unless you set
-`CLAUDE_CONFIG_DIR`. Use `--dir` for an agent that keeps its skills somewhere
-else, and run it again after updating cue.
+`CLAUDE_CONFIG_DIR`. Use `--skills-dir` for an agent that keeps its skills
+somewhere else.
+
+The palette actions go in `cue.lua` in your Rex config folder,
+`$XDG_CONFIG_HOME/rex`, else `~/.config/rex`. To turn them on, add this line to
+`init.lua` in the same folder, then run `rex config reload`:
+
+```lua
+require("cue")
+```
+
+| Action | What it does |
+|---|---|
+| Cue: Paste Prompt… | Pastes the prompt you choose into the focused pane, without pressing Enter |
+| Cue: Save Clipboard as Prompt… | Asks for a name and saves the clipboard text under it (Mac only) |
+| Cue: Browse Prompts | Opens `cue` in a split to the right |
+
+To open one with a shortcut, add a line like this to `init.lua`:
+
+```lua
+rex.bind("alt+cmd+p", "cue_paste")
+```
 
 ## Storage
 

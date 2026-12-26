@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use crate::{clipboard, editor, prompt::Prompt, skill::Skill, store::Store, tui};
+use crate::{clipboard, editor, prompt::Prompt, rex, store::Store, tui};
 
 /// Save, find and reuse your frequently used prompts.
 ///
@@ -54,21 +54,18 @@ enum Command {
         #[arg(short, long)]
         yes: bool,
     },
-    /// Teach agents to use your prompts in a terminal such as Rex
+    /// Use your prompts in the Rex terminal
     #[command(subcommand)]
-    Skill(SkillCommand),
+    Rex(RexCommand),
 }
 
 #[derive(Subcommand)]
-enum SkillCommand {
-    /// Print a skill
-    Show { terminal: Skill },
-    /// Install a skill, or update it after updating cue
+enum RexCommand {
+    /// Install the agent skill and the command palette actions, or update them
     Install {
-        terminal: Skill,
         /// Skills folder of your agent [default: ~/.claude/skills]
         #[arg(long)]
-        dir: Option<PathBuf>,
+        skills_dir: Option<PathBuf>,
     },
 }
 
@@ -146,11 +143,12 @@ impl Cli {
                 println!("Renamed {from} to {to}");
             }
             Command::Rm { names, yes } => rm(&store, &names, yes)?,
-            Command::Skill(SkillCommand::Show { terminal }) => {
-                write!(io::stdout(), "{}", terminal.guide())?;
-            }
-            Command::Skill(SkillCommand::Install { terminal, dir }) => {
-                println!("Installed {}", terminal.install(dir)?.display());
+            Command::Rex(RexCommand::Install { skills_dir }) => {
+                println!("Installed {}", rex::install_skill(skills_dir)?.display());
+                println!("Installed {}", rex::install_palette(store.dir())?.display());
+                println!("Next, to add cue to the command palette:");
+                println!("  1. Add require(\"cue\") to init.lua in the same folder");
+                println!("  2. Run: rex config reload");
             }
         }
         Ok(())
