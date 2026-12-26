@@ -1,6 +1,6 @@
 [package]
 name = "cue"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Save, find and reuse your frequently used prompts from the terminal"
 license = "MIT"
