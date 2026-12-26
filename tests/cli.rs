@@ -131,6 +131,48 @@ fn rename_and_rm() {
 }
 
 #[test]
+fn import_keeps_both_unless_told_to_replace() {
+    let (home, work) = (Cue::new(), Cue::new());
+    let copy = |from: &Cue, to: &Cue, flag: &[&str]| {
+        let file = from.dir.path().join("prompts.json");
+        std::fs::write(&file, from.ok(&["export"])).unwrap();
+        to.ok(&[&["import", file.to_str().unwrap()], flag].concat())
+    };
+    home.ok(&[
+        "add",
+        "plan",
+        "Plan it\n\n\"well\"",
+        "-d",
+        "Split up",
+        "-t",
+        "a,b",
+    ]);
+    home.ok(&["add", "review", "from home"]);
+    work.ok(&["add", "review", "from work"]);
+
+    assert_eq!(
+        copy(&home, &work, &[]),
+        "Added plan\nAdded review-2, because you have a different review\n"
+    );
+    assert_eq!(
+        work.ok(&["show", "plan", "--json"]),
+        home.ok(&["show", "plan", "--json"])
+    );
+    assert_eq!(work.ok(&["show", "review"]), "from work\n");
+    assert_eq!(work.ok(&["show", "review-2"]), "from home\n");
+
+    // Both have everything after one trip each way.
+    copy(&work, &home, &[]);
+    assert_eq!(copy(&home, &work, &[]), "Skipped 3 you already have\n");
+    assert_eq!(copy(&work, &home, &[]), "Skipped 3 you already have\n");
+
+    home.ok(&["edit", "review", "newer"]);
+    let replaced = copy(&home, &work, &["--replace"]);
+    assert!(replaced.contains("Replaced review\n"), "{replaced}");
+    assert_eq!(work.ok(&["export"]), home.ok(&["export"]));
+}
+
+#[test]
 fn rex_install_writes_the_skill_and_the_palette_actions() {
     let cue = Cue::new();
     let config = cue.dir.path().join("config");

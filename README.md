@@ -79,9 +79,39 @@ cue edit review                 # in the form
 cue edit review -t git -t code  # or change just the given parts
 cue rename review code-review
 cue rm code-review
+cue export > prompts.json       # or: cue export bugs, cue export --tag git
+cue import prompts.json
 ```
 
 `list` and `show` take `--json`.
+
+## Use your prompts on another computer
+
+Export them to a file, take it to the other computer in any way you like, and
+import it there:
+
+```sh
+cue export > prompts.json
+cue import prompts.json
+```
+
+If you already have a different prompt with the same name, both are kept and the
+new one is added as `review-2`. To replace yours instead, use
+`cue import --replace prompts.json`. Prompts you already have are skipped, so you
+can import again later to get the new ones.
+
+If you can reach the other computer with SSH, one line does both:
+
+```sh
+cue export | ssh work '~/.local/bin/cue import -'
+```
+
+This is a copy, so deleting or renaming a prompt on one computer does not change
+the other.
+
+The file is plain text. Look through it before you share it, in case some prompts
+are private, and before you import one from someone else, because your agent may
+follow what it says.
 
 ## Rex
 

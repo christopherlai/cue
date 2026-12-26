@@ -1,15 +1,17 @@
 use std::{
+    collections::HashSet,
+    fs,
     io::{self, IsTerminal, Write},
     path::PathBuf,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 
 use crate::{
     clipboard,
     form::{self, Form},
-    prompt::Prompt,
+    prompt::{Prompt, validate_name},
     rex,
     store::Store,
     tui,
@@ -61,6 +63,16 @@ enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// Print prompts as JSON, to import on another computer
+    Export(Filter),
+    /// Add the prompts from an export
+    Import {
+        /// File made with `cue export`, or '-' for stdin
+        file: String,
+        /// Replace your prompts that have the same name, instead of keeping both
+        #[arg(long)]
+        replace: bool,
+    },
     /// Use your prompts in the Rex terminal
     #[command(subcommand)]
     Rex(RexCommand),
@@ -92,14 +104,20 @@ struct AddArgs {
 
 #[derive(Args)]
 struct ListArgs {
+    #[command(flatten)]
+    filter: Filter,
+    /// Print JSON, including each prompt's text
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct Filter {
     /// Words to look for in names, descriptions and tags
     query: Vec<String>,
     /// Only prompts with this tag (repeatable; all must match)
     #[arg(short, long = "tag", value_name = "TAG")]
     tags: Vec<String>,
-    /// Print JSON, including each prompt's text
-    #[arg(long)]
-    json: bool,
 }
 
 #[derive(Args)]
@@ -125,6 +143,8 @@ impl Cli {
         match command {
             Command::Add(args) => add(&store, args)?,
             Command::List(args) => list(&store, args)?,
+            Command::Export(filter) => list(&store, ListArgs { filter, json: true })?,
+            Command::Import { file, replace } => import(&store, &file, replace)?,
             Command::Show { name, json } => {
                 let prompt = store.get(&name)?;
                 let text = if json {
@@ -249,20 +269,20 @@ fn list(store: &Store, args: ListArgs) -> Result<()> {
     for problem in &listing.problems {
         eprintln!("warning: {problem}");
     }
-    let query = args.query.join(" ");
+    let query = args.filter.query.join(" ");
     let prompts: Vec<_> = listing
         .prompts
         .into_iter()
-        .filter(|p| p.matches(&query) && args.tags.iter().all(|tag| p.tags.contains(tag)))
+        .filter(|p| p.matches(&query) && args.filter.tags.iter().all(|tag| p.tags.contains(tag)))
         .collect();
 
+    if prompts.is_empty() {
+        eprintln!("No matching prompts in {}", store.dir.display());
+    }
     let mut out = io::stdout().lock();
     if args.json {
         writeln!(out, "{}", serde_json::to_string_pretty(&prompts)?)?;
         return Ok(());
-    }
-    if prompts.is_empty() {
-        eprintln!("No matching prompts in {}", store.dir.display());
     }
     let width = prompts.iter().map(|p| p.name.len()).max().unwrap_or(0);
     for prompt in &prompts {
@@ -273,6 +293,52 @@ fn list(store: &Store, args: ListArgs) -> Result<()> {
             line.push_str(&format!("  [{}]", prompt.tags.join(", ")));
         }
         writeln!(out, "{}", line.trim_end())?;
+    }
+    Ok(())
+}
+
+fn import(store: &Store, file: &str, replace: bool) -> Result<()> {
+    let text = if file == "-" {
+        io::read_to_string(io::stdin())?
+    } else {
+        fs::read_to_string(file).with_context(|| format!("cannot read {file}"))?
+    };
+    let prompts: Vec<Prompt> =
+        serde_json::from_str(&text).with_context(|| format!("{file} is not a cue export"))?;
+
+    // The same prompt under another name counts as known too, or importing back
+    // and forth would add copies each time. When replacing, the name matters.
+    let key = |p: &Prompt| anyhow::Ok((replace.then(|| p.name.clone()), p.to_document()?));
+    let known: HashSet<_> = store
+        .list()?
+        .prompts
+        .iter()
+        .map(key)
+        .collect::<Result<_>>()?;
+    let mut skipped = 0;
+    for mut prompt in prompts {
+        validate_name(&prompt.name)?;
+        if known.contains(&key(&prompt)?) {
+            skipped += 1;
+            continue;
+        }
+        let name = prompt.name.clone();
+        let (saved, message) = if store.new_path(&name).is_ok() {
+            (store.create(&prompt), format!("Added {name}"))
+        } else if replace {
+            (store.update(&prompt), format!("Replaced {name}"))
+        } else {
+            let mut names = (2..).map(|number| format!("{name}-{number}"));
+            prompt.name = names.find(|name| store.new_path(name).is_ok()).unwrap();
+            let message = format!("Added {}, because you have a different {name}", prompt.name);
+            (store.create(&prompt), message)
+        };
+        saved.with_context(|| format!("cannot import {name}"))?;
+        // Not println!, which panics on a closed pipe and would skip the rest.
+        let _ = writeln!(io::stdout(), "{message}");
+    }
+    if skipped > 0 {
+        let _ = writeln!(io::stdout(), "Skipped {skipped} you already have");
     }
     Ok(())
 }
